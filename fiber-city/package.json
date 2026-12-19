@@ -1,1 +1,12 @@
-{"private":true,"scripts":{"build":"esbuild game.js --bundle --minify --outfile=dist/game.js && cp index.html dist/ && cp node_modules/three/LICENSE dist/three-license.txt"},"dependencies":{"three":"0.170.0","esbuild":"0.28.2"}}
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild game.js --bundle --minify --outfile=dist/game.js && cp index.html dist/ && cp node_modules/three/LICENSE dist/three-license.txt",
+    "test": "node verify.mjs"
+  },
+  "dependencies": {
+    "three": "0.170.0",
+    "esbuild": "0.28.2"
+  },
+  "type": "module"
+}
