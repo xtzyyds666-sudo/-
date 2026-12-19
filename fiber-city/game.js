@@ -1,255 +1,649 @@
-import * as T from 'three'
-import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-const $=id=>document.getElementById(id),cities=['南宁','上海','东京'],pal=['#32f7ed','#ff9044','#ef63bd','#9e96ff','#e5f876'],key='fiber.city.v1'
-let s={city:0,done:[[],[],[]],points:0,tech:[],bots:[],ach:[],ride:0,quality:1,sound:true}
+import {nodesFor,neat} from './layout.js'
+import {v,clamp,cam,Batch,renderer} from './render.js'
+import {cities,colors,mint,yellow,room,station,plug,wires,machine} from './art.js'
+import {dist,lane,route,advance,valid} from './route.js'
+
+const $=id=>document.getElementById(id),key='fiber.city.v1',cv=$('world'),fx=$('fx'),g=fx.getContext('2d')
+let forceCPU=false
+try{forceCPU=sessionStorage.getItem('fiber.cpu')==='1'}catch{}
+const engine=renderer(cv,forceCPU),soft=engine.name!=='WebGL 2'
+function softwareMode(){
+  try{sessionStorage.setItem('fiber.cpu','1');location.reload()}
+  catch{tell('当前浏览器无法切换模式，请重新打开',yellow)}
+}
+if(!soft)cv.addEventListener('webglcontextlost',e=>{e.preventDefault();softwareMode()})
+const paths={
+map:'M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16',
+lab:'M9 3h6m-5 0v7L4 20h16l-6-10V3M8 14h8',
+fleet:'M5 8h14q2 0 2 2v8H3v-8q0-2 2-2zm7 0V4m-1 0h2M8 12v2m8-2v2M1 12v3m22-3v3M7 18v2m10-2v2',
+goals:'M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6',
+gear:'M3 6h18M3 12h18M3 18h18M9 3v6m7 0v6m-8 0v6',
+car:'M2 17h20v-6h-5l-3-6H4v12m3 0a2 2 0 1 0 4 0m4 0a2 2 0 1 0 4 0M13 5v6h4',
+auto:'M3 11L21 3l-8 18-2-8z',
+grab:'M8 12V4a1.6 1.6 0 0 1 3.2 0v6-2a1.6 1.6 0 0 1 3.2 0v2V9a1.6 1.6 0 0 1 3.2 0v2a1.6 1.6 0 0 1 3.2 0v4c0 4-3 7-7 7h-1q-3 0-5-3l-5-7a1.6 1.6 0 0 1 2.5-2l2.7 3z',
+plug:'M6 3v6m7-6v6M4 9h11v3a5.5 5.5 0 0 1-11 0zM9.5 18v1a3 3 0 0 0 6 0v-2a3 3 0 0 1 6 0v4',
+back:'M8 4L2 10l6 6M2 10h12a6 6 0 0 1 0 12',
+star:'M12 2l3 7 7 1-5 5 1 7-6-4-6 4 1-7-5-5 7-1z',
+bolt:'M14 2L4 14h7l-1 8 10-13h-7z',close:'M5 5l14 14M5 19L19 5',
+ok:'M3 12l6 6L21 5',pause:'M8 5v14m8-14v14'
+}
+const icon=k=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'
+for(let b of $('tools').querySelectorAll('button'))b.innerHTML=icon(b.id)+b.textContent
+const names=['巡检无人机','搬运机器人','智能理线扣','工程车提速','磁吸接头','双工巡检']
+const info=['飞到其他机柜，逐根修复线路','分发模块，每次预接一条支线','拖到端口时自动穿过理线扣，可关闭','工程车提速 50%，机组同步提速','扩大插口的吸附范围，方便单手操作','无人机每次巡检接通两根线']
+const cost=[1,1,2,3,2,4],jobName=n=>n.cross?n.clip?'桥接与收束':'跨柜布线':n.clip?'穿扣理线':n.j?'交叉跳线':'直连跳线'
+const s={city:0,done:[[],[],[]],points:0,tech:[],bots:[],parts:[[],[],[]],ride:0,quality:1,sound:true,ach:[],mask:{},target:[],drags:0,meters:0,clips:0,remote:0,work:[0,0],zones:[-1,-1],help:true,autoClip:true,sense:1}
 try{Object.assign(s,JSON.parse(localStorage.getItem(key)))}catch{}
-let timer,ctx
-function say(t){$('toast').hidden=false;$('toast').innerText=t;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2300)}
-function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch{say('存档不可写，请允许本地存储')}}
-function ping(freq=660){if(!s.sound)return;try{ctx??=new AudioContext();let o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=freq;o.connect(g);g.connect(ctx.destination);g.gain.value=.07;g.gain.exponentialRampToValueAtTime(.0001,ctx.currentTime+.32);o.start();o.stop(ctx.currentTime+.34)}catch{}}
-const icons=['M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16','M9 3h6m-5 0v7L4 20h16l-6-10V3M8 14h8','M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6','M4 6h16M4 12h16M4 18h16M9 4v4m7 2v4M8 16v4','M2 17h20v-6h-5l-3-6H4v12m3 0a2 2 0 1 0 4 0m4 0a2 2 0 1 0 4 0M13 5v6h4','M3 11L21 3l-8 18-2-8z','M5 3v6m7-6v6M3 9h11v3a5.5 5.5 0 0 1-11 0zM8.5 18v1a3 3 0 0 0 6 0v-2a3 3 0 0 1 6 0v4']
-function label(id,t){$(id).innerHTML='<svg viewBox="0 0 24 24"><path d="'+icons[['map','tech','goals','settings','car','nav','act'].indexOf(id)]+'"/></svg>'+t}
-for(let id of ['map','tech','goals','settings'])label(id,$(id).innerText)
-let renderer
-function software(){
-const cv=$('world'),c=cv.getContext('2d')
-let ratio=1,prev='',stamp=0
-return {setPixelRatio(r){ratio=Math.min(r,1.25)},setSize(w,h){cv.width=w*ratio;cv.height=h*ratio;prev=''},render(){
-let state=[px,pz,yaw,pitch,s.ride,done.length,units.map(g=>g.position.toArray().map(v=>v.toFixed(1)))].join()
-if(prev===state||elapsed-stamp<.032)return
-prev=state;stamp=elapsed
-let W=cv.width,H=cv.height,F=H/2/Math.tan(cam.fov*Math.PI/360),q=[],M=cam.matrixWorldInverse.elements
-function pt(x,y,z){return [M[0]*x+M[4]*y+M[8]*z+M[12],M[1]*x+M[5]*y+M[9]*z+M[13],-M[2]*x-M[6]*y-M[10]*z-M[14]]}
-function screen([x,y,z]){return [W/2+F*x/z,H/2-F*y/z]}
-function poly(a,col,offset=0){
-let b=[],depth=0
-for(let i=0;i<a.length;i++){let p=a[i],n=a[(i+1)%a.length];if(p[2]>.06)b.push(p);if((p[2]>.06)!=(n[2]>.06)){let t=(.06-p[2])/(n[2]-p[2]);b.push(p.map((v,j)=>v+(n[j]-v)*t))}}
-if(b.length<3)return
-depth=b.reduce((u,p)=>u+p[2],0)/b.length
-let pts=b.map(screen)
-if(pts.every(p=>p[0]<0)||pts.every(p=>p[0]>W)||pts.every(p=>p[1]<0)||pts.every(p=>p[1]>H))return
-q.push([depth+offset,pts,col])}
-function flat(x,y,z,w,d,col){poly([pt(x,y,z),pt(x+w,y,z),pt(x+w,y,z+d),pt(x,y,z+d)],col)}
-function wall(x,y,z,w,h,col,r=0){poly([pt(x,y,z),pt(x,y+h,z),pt(x+w,y+h,z+r),pt(x+w,y,z+r)],col)}
-function stripe(a,b,size,col,bias=0){if(a[2]<.08||b[2]<.08)return;let z=(a[2]+b[2])/2;q.push([z+bias,[screen(a),screen(b)],col,Math.max(1,F*size/z)])}
-let sky=c.createLinearGradient(0,0,0,H);sky.addColorStop(0,'#07101f');sky.addColorStop(.5,'#45627a');sky.addColorStop(1,'#152e43');c.fillStyle=sky;c.fillRect(0,0,W,H)
-let L=lane(px)
-for(let x of [-9,0,9]){
-if(Math.abs(x-px)>5&&pz<0&&pz>-30)continue
-for(let j=-3;j<33;j++){
-let z=-j-1
-if(pt(x,1.5,z)[2]<-5)continue
-for(let k=-3;k<3;k++)flat(x+k,0,z,.993,.993,(k+j)%2?'#455e72':'#496477')
-flat(x-3,5,z,6,.975,'#172738')
-for(let d of [-1,1]){
-flat(x+d*1.4,4.95,z,.15,1,'#d8fcff')
-if(j<0||j>=30){flat(x+(d<0?-4.5:3),0,z,1.5,1,'#384e65');continue}
-let X=x+d*2.42
-flat(x+d*1.86,.01,z,.07,1,'#ffc05f')
-let surf=(y,h,col,start=.04,end=.96,bias=0)=>poly([pt(X,y,z+start),pt(X,y+h,z+start),pt(X,y+h,z+end),pt(X,y,z+end)],col,bias)
-surf(.02,3.77,'#08111e',0,1,.05)
-surf(.12,.04,theme.slice(1));surf(3.45,.04,theme.slice(1))
-let close=Math.abs(pz-z)<9
-for(let i=0;i<(close?12:5);i++){
-let y=.24+i*(close?.255:.61)
-surf(y,.035,'#405569')
-if(close)for(let k=0;k<5;k++)surf(y+.095,.038,['#18efcd','#ffae48','#6bfefa'][k%3],.09+k*.09,.145+k*.09,-.45)
+const has=i=>s.tech.includes(i),enabled=i=>has(i)&&s.bots.includes(i)
+let notice,ctx,saveFail=false
+function tell(msg,color=mint,time=1950){
+  clearTimeout(notice);$('notice').hidden=false;$('notice').textContent=msg;$('notice').style.color=color
+  notice=setTimeout(()=>$('notice').hidden=true,time)
 }
-if(j%5===2){
-for(let k=0;k<5;k++){
-let a=pt(X,2.15,z+.2+k*.13),b=pt(X-d*.47,3.07,z+.28+k*.09),e=pt(X-d*.25,4.34+k*.086,z+.5)
-stripe(a,b,.063,pal[k],-.5);stripe(b,e,.063,pal[k],-.5);stripe(e,pt(x,3.95+k*.086,z+.5),.06,pal[k])}
-surf(2.18,.24,'#ffbc58',.05,.94,-.45)
+function save(){try{localStorage.setItem(key,JSON.stringify(s))}catch{if(!saveFail)tell('本地存储不可用，进度仅在本页有效',yellow,5000);saveFail=true}}
+function warm(){if(!s.sound)return;try{ctx??=new AudioContext();if(ctx.state==='suspended')ctx.resume().catch(()=>{})}catch{}}
+function sound(kind){
+  if(!s.sound||!ctx)return
+  const notes={grip:[340,260],clip:[590,765],plug:[190,920,1260],wrong:[240,160],finish:[392,523,659,784,1046],tap:[640]}[kind]||[640]
+  notes.forEach((f,i)=>{
+    const o=ctx.createOscillator(),amp=ctx.createGain(),start=ctx.currentTime+i*(kind==='finish'?.078:.048)
+    o.type=i===0?'triangle':'sine';o.frequency.value=f;o.connect(amp);amp.connect(ctx.destination)
+    amp.gain.setValueAtTime(.0001,start);amp.gain.exponentialRampToValueAtTime(.105,start+.005);amp.gain.exponentialRampToValueAtTime(.0001,start+(kind==='finish'?.35:.136))
+    o.start(start);o.stop(start+.42)
+  })
 }
-}}
-for(let z of [0,-30]){for(let d of [-1,1])wall(x+d*2.42,0,z,d*1.85,3.82,'#1d3445');wall(x-2.4,3.81,z,4.8,.68,'#061222');wall(x-2.4,3.79,z,4.8,.04,'#39eee8')}
+addEventListener('pointerdown',warm,{passive:true})
+const nodes=nodesFor(s.city),done=s.done[s.city],total=()=>s.done.flat().length
+const full=n=>(1<<n.count)-1,mid=n=>s.city+'/'+n.id,mask=n=>done.includes(n.id)?full(n):(s.mask[mid(n)]||0)
+const count=m=>m.toString(2).replace(/0/g,'').length,amount=n=>count(mask(n))
+let target=nodes.find(n=>n.id===s.target[s.city]&&!done.includes(n.id))||nodes.find(n=>!done.includes(n.id))||nodes[0]
+let practice=false,practiceMask=0
+const current=n=>practice&&n===target?practiceMask:mask(n),complete=()=>current(target)===full(target)
+const rooms=[0,1,2].map(l=>room(l,s.city)),stations=[],leads=[]
+let W=0,H=0,density=1,rev=0,dirty=true,clock=0,lastDraw=0,lastUI=0,modalName='',anim=null,passed=[],path=null,point=null,held=null,drag=null,look=null,stick=null,joy=[0,0],keys={},hover=null,transition=0
+const units=[0,1].map((i)=>({i,x:target.baseX+2.15,z:target.z+(i?1:0),goal:null,road:[],work:0,status:'待命'}))
+function refresh(n,body=false){
+  if(body||!stations[n.id]){
+    stations[n.id]?.dispose()
+    stations[n.id]=station(n,s.city,current(n)===full(n))
+  }
+  leads[n.id]?.dispose()
+  leads[n.id]=wires(n,current(n),n===target&&held?held.i:-1)
+  dirty=true;rev++
 }
-for(let [depth,pts,col,width] of q.sort((a,b)=>b[0]-a[0])){
-c.globalAlpha=Math.max(.33,1-depth*.027);c.beginPath();c.moveTo(...pts[0]);for(let i=1;i<pts.length;i++)c.lineTo(...pts[i])
-if(width){c.lineWidth=width;c.strokeStyle=col;c.stroke()}else{c.closePath();c.fillStyle=col;c.fill()}}
-c.globalAlpha=1
-for(let n of nodes){if(lane(n.x)!==L)continue
-let p=pt(n.x,1.65,n.z);if(p[2]<.45||p[2]>12)continue
-let [a,b]=screen(p),w=F*.68/p[2]
-c.fillStyle='#081626';c.fillRect(a-w/2,b-w*.46,w,w*.96);c.fillStyle=done.includes(n.id)?'#54ffda':'#ffc663';c.font='bold '+w*.29+'px monospace';c.textAlign='center';c.fillText(n.name,a,b-w*.15)
-pal.forEach((v,i)=>{c.fillStyle=v;c.fillRect(a-w*.39,b+w*i*.085,w*.78,w*.044)})}
-units.forEach((g,i)=>{if(!g.visible)return;let v=g.position,p=pt(v.x,v.y,v.z);if(p[2]<.4||lane(v.x)!==L)return
-let [x,y]=screen(p),a=F*.5/p[2];c.fillStyle=i?'#ec9033':'#e2f6ff';c.fillRect(x-a/2,y-a*.25,a,a*.5);c.fillStyle='#061726';c.fillRect(x-a*.7,y-a*.1,a*1.4,a*.2);c.fillStyle='#35ffee';c.fillRect(x-a*.23,y-a*.05,a*.46,a*.1)})
-if(s.ride){c.fillStyle='#ee8833';c.fillRect(W*.23,H*.87,W*.54,H*.13);c.fillStyle='#112331';c.fillRect(W*.36,H*.83,W*.28,H*.17);c.fillStyle='#53ffdc';c.fillRect(W*.4,H*.86,W*.2,H*.01)}
-}}
+nodes.forEach(n=>refresh(n))
+function dock(n,remote=false){
+  let p=n.dock(remote)
+  if(!remote&&innerWidth/innerHeight<1.16){p.x=n.origin.x+.049;p.z=n.z+2.82;p.yaw=0}
+  return p
 }
-renderer=$('world').getContext('webgl2',{antialias:true})?new T.WebGLRenderer({canvas:$('world'),antialias:true}):software()
-const scene=new T.Scene(),cam=new T.PerspectiveCamera(69,1,.045,75),V=T.Vector3
-scene.add(cam);scene.background=new T.Color(0x183148);scene.fog=new T.FogExp2(0x284863,.034)
-function resize(){cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?82:67;cam.updateProjectionMatrix();renderer.setPixelRatio(Math.min(devicePixelRatio,s.quality?1.65:1));renderer.setSize(innerWidth,innerHeight,false)}
+let player={...dock(target),pitch:.038}
+function camera(){
+  cam.position.set(player.x,1.47+(s.ride?.055:0),player.z)
+  cam.rotation.set(player.pitch,player.yaw,0,'YXZ')
+  cam.updateMatrixWorld()
+}
+function resize(){
+  let before=dist(player,target.dock(false))<1&&!path&&!held
+  W=innerWidth;H=innerHeight;let aspect=W/H
+  cam.aspect=aspect;cam.fov=Math.max(aspect>1.94?65:62,Math.atan(.702/aspect)*360/Math.PI)
+  cam.updateProjectionMatrix()
+  density=Math.min(devicePixelRatio||1,2)
+  let r=Math.min(density,s.quality?(soft?1.4:1.85):1,Math.sqrt((s.quality?(soft?1300000:2700000):750000)/W/H))
+  engine.size(Math.round(W*r),Math.round(H*r))
+  fx.width=W*density;fx.height=H*density;g.setTransform(density,0,0,density,0,0)
+  if(before)Object.assign(player,dock(target))
+  camera();dirty=true;rev++
+}
 onresize=resize;resize()
-scene.add(new T.HemisphereLight(0xe1faff,0xa1bedc,1.85))
-let sun=new T.DirectionalLight(0xd8f6ff,1.55);sun.position.set(5,10,4);scene.add(sun)
-let batch=new Map(),mats={}
-function mat(c){if(typeof c!='string')return c;return mats[c]??=(c.startsWith('!')?new T.MeshBasicMaterial({color:c.slice(1)}):new T.MeshPhongMaterial({color:c,shininess:32}))}
-function shape(g,c,x,y,z,parent){let m=mat(c);if(parent){let a=new T.Mesh(g,m);parent.add(a);a.position.set(x,y,z);return a}if(!batch.has(m))batch.set(m,[]);batch.get(m).push(g.translate(x,y,z))}
-function box(x,y,z,w,h,d,c,p){return shape(new T.BoxGeometry(w,h,d),c,x,y,z,p)}
-function line(pts,r,c){shape(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(a=>new V(...a))),18,r,6,false),c,0,0,0)}
-function tex(w,h,fn){let a=document.createElement('canvas');a.width=w;a.height=h;fn(a.getContext('2d'));let t=new T.CanvasTexture(a);t.colorSpace=T.SRGBColorSpace;t.anisotropy=4;return t}
-function sign(str,x,y,z,w,h,angle=0,col='#caffff'){
-let t=tex(512,128,c=>{c.fillStyle='#081e31';c.fillRect(0,0,512,128);c.fillStyle=col;c.font='bold 80px monospace';c.textAlign='center';c.fillText(str,256,92,486)})
-shape(new T.PlaneGeometry(w,h).rotateY(angle),new T.MeshBasicMaterial({map:t}),x,y,z)}
-const steel='#3b5167',dark='#102031',ink='#060e19',light='!#ddffff',ice='!#33edff',gold='!#ffae44',theme=[ice,'!#c5a0ff','!#ffbd74'][s.city]
-let tile=tex(256,256,c=>{let g=c.createLinearGradient(0,0,220,200);g.addColorStop(0,'#688298');g.addColorStop(1,'#42596f');c.fillStyle=g;c.fillRect(0,0,256,256);c.strokeStyle='#12293b';c.lineWidth=4;c.strokeRect(0,0,256,256);c.strokeStyle='#98aebe';c.lineWidth=1;c.strokeRect(3,3,250,250);for(let i of [10,246])for(let j of [10,246])c.fillRect(i,j,4,4)})
-tile.wrapS=tile.wrapT=T.RepeatWrapping;tile.repeat.set(24,32)
-box(0,-.1,-15,30,.2,40,new T.MeshPhongMaterial({map:tile,specular:0x526778,shininess:12}))
-box(0,5.6,-15,30,.3,40,dark)
-for(let i of [-1,1]){box(14*i,2.7,-15,.3,5.5,40,steel);box(0,2.7,-15+19*i,30,5.5,.25,steel)}
-let rack=tex(256,768,c=>{c.fillStyle='#0e1c28';c.fillRect(0,0,256,768)
-for(let i=0;i<16;i++){let y=i*48;c.fillStyle='#344757';c.fillRect(3,y,250,45);c.fillStyle='#050d19';c.fillRect(6,y+3,244,39);for(let j=0;j<19;j++){c.fillStyle='#273642';c.fillRect(12+j*8,y+8,4,27)}for(let j=0;j<5;j++){c.fillStyle=['#52ffaf','#18eeff','#ffb036'][(i*j+1)%3];c.fillRect(176+j*13,y+10,7,5);c.fillStyle='#546778';c.fillRect(176+j*13,y+22,7,11)}}})
-let front=new T.MeshBasicMaterial({map:rack}),nodes=[]
-for(let [lane,x] of [0,-9,9].entries()){
-let letter='ABC'[lane]
-for(let z of [1,-31]){box(x,4,z,5,.87,.19,dark);sign(letter+'  /  0'+(s.city+1),x,4,z+.105,2.9,.66);box(x,3.55,z,5,.045,.22,theme);for(let d of [-1,1])box(x+d*2.47,2,z,.14,4,.32,steel)}
-for(let d of [-1,1]){
-box(x+d*1.85,.006,-15,.1,.01,31,gold);box(x+d*2.14,.009,-15,.28,.01,31,dark)
-box(x+d*1.45,4.9,-15,.36,.2,38,steel);box(x+d*1.45,4.78,-15,.18,.05,38,light)
-for(let j=0;j<6;j++)box(x+d*(2.25+j*.11),4.48,-15,.088,.088,33,pal[j%5])
-for(let j=0;j<24;j++){
-let z=-.625-j*1.25,X=x+d*3.27
-box(X,1.85,z,1.51,3.7,1.225,dark);box(x+d*2.5,1.87,z,.055,3.3,1.12,steel)
-shape(new T.PlaneGeometry(1.01,2.98).rotateY(-d*Math.PI/2),front,x+d*2.46,1.78,z)
-box(x+d*2.445,3.46,z,.05,.039,1,j%4?theme:gold)
-box(x+d*2.44,.13,z,.09,.052,1.16,theme)
-if(j%4===0){box(x+d*2.36,2.2,z,.14,4.38,.12,steel);box(x+d*2.36,4.32,z,1.4,.11,.12,steel)}
-}}
-for(let j=0;j<6;j++){
-let z=-2.5-j*5,d=j%2?1:-1,id=nodes.length,name=letter+'0'+(j+1)
-box(x,5.16,z,9,.26,.24,steel);box(x,5.2,z,1.4,.25,4.85,ink)
-for(let k=0;k<5;k++){
-let a=z+(k-2)*.115
-line([[x-2.6,3.6,a],[x-2.15,4.25,a],[x-1,4.05+k*.049,a],[x+.7,4.08+k*.048,a],[x+2.15,4.34,a],[x+2.6,3.5,a]],.049,pal[k])
-line([[x+d*2.4,3.58,a],[x+d*1.9,3.13,a+.28],[x+d*(1.72+.075*k),2.7,a-.2],[x+d*2.08,2.1,a]],.047,pal[k])}
-box(x+d*2.25,1.24,z,.52,2.12,1.52,steel);box(x+d*1.974,1.27,z,.05,1.86,1.4,ink)
-sign(name,x+d*1.94,1.95,z,1.13,.32,-d*Math.PI/2)
-for(let k=0;k<5;k++){box(x+d*1.928,1.58-k*.21,z,.08,.115,1.14,dark);for(let l=0;l<6;l++)box(x+d*1.87,1.58-k*.21,z-.5+l*.19,.06,.065,.12,'!'+pal[k])}
-let lamp=box(x+d*1.92,.49,z,.06,.08,1.18,s.done[s.city].includes(id)?ice:gold,scene)
-nodes.push({x:x+d*1.78,z,d,lane,name,lamp,id,stop:x+d*.65})
-for(let k of [-1,1])shape(new T.BoxGeometry(.46,.012,.09).rotateY(-k*.56),theme,x+k*.195,.018,z+1.2)
-}}
-for(let [m,gs] of batch){scene.add(new T.Mesh(mergeGeometries(gs),m));gs.forEach(g=>g.dispose())}batch.clear()
-let done=s.done[s.city],total=()=>s.done.flat().length,has=i=>s.tech.includes(i)
-let target=nodes.find(n=>!done.includes(n.id))||nodes[0],auto=false,yaw=0,pitch=0,px=0,pz=.45,joy=[0,0],keys={},drag,stick,open=false,elapsed=0
-let truck=new T.Group();cam.add(truck)
-box(0,-.48,-.69,1.1,.28,.52,'#ec8422',truck)
-box(0,-.36,-.69,.56,.16,.19,dark,truck)
-for(let i=-3;i<=3;i++)box(i*.064,-.287,-.59,.05,.031,.022,ice,truck)
-for(let d of [-1,1]){box(d*.47,-.31,-.88,.046,.53,.05,steel,truck);box(d*.47,-.07,-.88,.053,.04,.05,gold,truck)}
-let units=[0,1].map(i=>{let g=new T.Group();scene.add(g);box(0,0,0,.64,i?.56:.22,.52,i?'#ff9136':'#e3efff',g);box(0,.02,0,.68,.1,.55,dark,g);box(0,.03,.29,.43,.05,.03,ice,g)
-for(let d of [-1,1])for(let t of [-1,1]){if(i)box(d*.33,-.22,t*.19,.13,.23,.18,ink,g);else{box(d*.32,.05,t*.2,.39,.07,.1,steel,g);shape(new T.CylinderGeometry(.2,.2,.045,16),ink,d*.5,.11,t*.2,g)}}
-g.position.set(i?.9:-.9,i?.37:2.7,1);return g})
-let cargo=box(0,.46,0,.54,.32,.44,steel,units[1]),parts=new Set(s.parts?.[s.city]||[]),jobs=[null,null]
-function lane(x){return Math.round(x/9)*9}
-function move(obj,x,z,step){
-let a=lane(obj.x),b=lane(x),tx=x,tz=z
-if(a!==b||Math.abs(obj.x-a)>1.36&&(obj.z>1.34||obj.z< -31.34)){let end=z+obj.z<-30?-32:2
-if(obj.z>1.34||obj.z< -31.34){tz=obj.z;tx=b}
-else{tx=a;tz=end}}
-let dx=tx-obj.x,dz=tz-obj.z,dist=Math.hypot(dx,dz)||.001
-obj.x+=dx*Math.min(1,step/dist);obj.z+=dz*Math.min(1,step/dist)
-return Math.hypot(x-obj.x,z-obj.z)<.05}
-const research=[['巡检无人机','自动巡逻，独立修复未接通的线路',1],['搬运机器人','运送并安装配线模块，每 3 台直接接通 1 台',1],['快速理线','每次人工理线预先整理一对线',2],['高效电机','工程车和自动设备提速 50%',3]]
-const awards=[['第一次握手',1],['接线能手',6],['点亮一城',18],['全网畅通',54]]
-function finish(n,who){
-if(done.includes(n.id))return
-done.push(n.id);n.lamp.material=mat(ice);s.points++;ping(930)
-let msg=who+' · '+n.name+' 已接通  +1 研发点'
-for(let [a,num] of awards)if(total()>=num&&!s.ach.includes(a)){s.ach.push(a);msg+=' · '+a}
-if(target===n){target=nodes.find(t=>!done.includes(t.id))||n;auto=false}
-if(done.length===18)msg='本城已全通！打开地图切换城市'
-say(msg);save();hud()}
-function bots(dt){
-units.forEach((g,i)=>{
-g.visible=has(i);if(!has(i)||!s.bots.includes(i))return
-let n=jobs[i]
-if(!n||done.includes(n.id)||n===target){
-n=jobs[i]=nodes.find(t=>!done.includes(t.id)&&t!==target&&t!==jobs[1-i]&&(!i||!parts.has(t.id)))||null;g.userData.wait=0}
-if(!n){move(g.position,i?.95:-.95,2,dt*2);return}
-let reached=move(g.position,n.stop,n.z,dt*(i?2.2:3.2)*(has(3)?1.5:1))
-if(!i)g.position.y=2.65+.09*Math.sin(elapsed*3)
-else cargo.visible=!reached
-if(reached&&!(open&&target===n)){g.userData.wait+=dt;if(g.userData.wait> (i?4:12)){
-if(i){parts.add(n.id);s.parts??={};s.parts[s.city]=[...parts];save();if(parts.size%3===0)finish(n,'机器人安装');else say(n.name+' 模块就位，接线已简化')}
-else finish(n,'无人机维修')
-jobs[i]=null
-}}})}
-let dist=()=>Math.hypot(target.x-px,target.z-pz),near=()=>dist()<2.45
+function proj(p){
+  let q=p.clone().project(cam)
+  if(q.z>1||q.z< -1)return null
+  return {x:(q.x+1)*W/2,y:(1-q.y)*H/2}
+}
+function place(x,y,depth){
+  return v((2*x/W-1)*depth/cam.projectionMatrix.elements[0],(1-2*y/H)*depth/cam.projectionMatrix.elements[5],-depth).applyMatrix4(cam.matrixWorld)
+}
+const inside=p=>p&&p.x>0&&p.x<W&&p.y>0&&p.y<H
+const reach=3.86
+function usable(p,n=target,remote=false){
+  return p.distanceTo(cam.position)<reach&&dist(player,n.dock(remote))<3.83&&(remote?player.x<p.x-.09:player.z>n.z+.52)
+}
+function hit(p,x,y,size=.24,min=24,mag=1){
+  let q=proj(p);if(!q)return Infinity
+  let z=-p.clone().applyMatrix4(cam.matrixWorldInverse).z
+  let radius=clamp(size*cam.projectionMatrix.elements[5]*H/(2*z),min,145)*mag
+  return Math.hypot(q.x-x,q.y-y)/radius
+}
+function sourceHit(x,y){
+  let best=1,ans=null
+  for(let n of nodes){
+    if(current(n)===full(n)||n!==target&&practice)continue
+    for(let t of n.links){
+      if(current(n)&(1<<t.i)||!usable(t.free,n))continue
+      let d=hit(t.free,x,y,.271,28)
+      if(d<best){best=d;ans={n,t}}
+    }
+  }
+  return ans
+}
+function portHit(x,y){
+  let found=null,best=1
+  for(let t of target.links){
+    if(!usable(t.dest,target,target.cross))continue
+    let d=hit(t.dest,x,y,.236,23,has(4)?1.35:1)
+    if(d<best){best=d;found=t}
+  }
+  return found
+}
+function needsClip(){return held?.guide&&!held.clipped&&!(has(2)&&s.autoClip)}
+function nextPoint(){return held?(needsClip()?held.guide:held.dest):target.links.find(q=>!(current(target)&1<<q.i))?.free}
+function inView(p,remote=false){return p&&usable(p,target,remote)&&inside(proj(p))}
+function select(n,replay=false){
+  if(held)return
+  let old=target,was=practice;hover=null;target=n;practice=replay;practiceMask=0;path=null;anim=null;transition=0
+  if(was)refresh(old,true)
+  if(practice)refresh(n,true)
+  if(!practice){s.target[s.city]=target.id;save()}
+  hud()
+}
+function take(n,t,x,y){
+  if(held||anim&&n===target&&anim.i===t.i)return
+  if(n!==target)select(n)
+  path=null;held={...t,clipped:false,p:t.free.clone(),vel:v(),aim:t.free.clone(),over:null,turn:0}
+  refresh(n);sound('grip');hud()
+}
+function releaseCable(quiet=false){
+  if(!held)return
+  hover=null;held=null;drag=null;path=null;refresh(target);hud()
+  if(!quiet)tell('线头已放回原位')
+}
+function testClip(x,y,prev){
+  if(!held?.guide||held.clipped||!usable(held.guide))return
+  const p=proj(held.guide)
+  if(!p)return
+  let a=prev?.x??x,b=prev?.y??y,dx=x-a,dy=y-b
+  const u=clamp(((p.x-a)*dx+(p.y-b)*dy)/(dx*dx+dy*dy||1),0,1)
+  if(hit(held.guide,a+u*dx,b+u*dy,.19,21)<=1){
+    held.clipped=true;sound('clip');burst(held.guide,held.i);hud()
+  }
+}
+function pull(x,y,prev){
+  if(!held)return
+  testClip(x,y,prev)
+  let over=portHit(x,y)
+  held.over=over
+  if(over===target.links[held.i]&&!needsClip()){
+    held.aim=over.dest.clone().add(target.cross?v(-.225,0,0):v(0,0,.225))
+  }else{
+    let depth=clamp(-held.free.clone().applyMatrix4(cam.matrixWorldInverse).z-.12,.55,2.12)
+    if(target.cross&&!needsClip()&&player.x>target.baseX)depth=clamp(target.receiver.x-player.x-.55,.46,1.8)
+    held.aim=place(x,y,depth)
+  }
+  dirty=true
+}
+function drop(x,y){
+  if(!held)return
+  let over=portHit(x,y)
+  if(over&&over.i===held.i&&!needsClip()){
+    connect();return
+  }
+  if(over&&over.i!==held.i){
+    sound('wrong');tell('这是 0'+(over.i+1)+' 号口，请找 0'+(held.i+1)+' 号口',yellow)
+  }else if(needsClip()&&over){tell('先让线头穿过同色理线扣',yellow)}
+  else if(target.cross&&!needsClip()&&!usable(held.dest,target,true))tell('握住线了，沿标记走到右侧机柜')
+  held.over=null;dirty=true
+  const resting=homePos()
+  held.p.copy(place(resting.x,resting.y,1.25))
+  held.vel.set(0,0,0)
+  held.aim=held.p.clone()
+  hud()
+}
+function burst(p,i){passed.push({p:p.clone(),time:clock,i})}
+function record(n,i,manual){
+  if(mask(n)&1<<i)return
+  s.mask[mid(n)]=mask(n)|1<<i
+  if(manual){
+    s.drags++;s.meters+=lengthOf(neat(n,n.links[i]));if(n.cross)s.remote++
+    if(n.clip&&held?.clipped)s.clips++
+  }
+  if(mask(n)===full(n)&&!done.includes(n.id)){done.push(n.id);s.points++}
+  save()
+}
+function connect(){
+  const n=target,i=held.i
+  clearTimeout(notice);$('notice').hidden=true
+  anim={i,time:clock,line:neat(n,held)}
+  if(!practice)record(n,i,true)
+  else practiceMask|=1<<i
+  burst(held.dest,i);held=null;hover=null;path=null;drag=null
+  refresh(n,complete())
+  if(complete()){
+    sound('finish');transition=clock+1.4
+    tell(n.name+(practice?'  练习完成':'  全部接通   ·   +1 研发点'),mint,2100)
+  }else{
+    sound('plug')
+    if(n.cross)transition=clock+1.03
+  }
+  hud()
+}
+function lengthOf(pts){return pts.reduce((sum,p,i)=>i?sum+p.distanceTo(pts[i-1]):0,0)}
+function startNav(remote=false){
+  point=dock(target,remote);path=route(player,point);look=null;hover=null;hud()
+}
+function navigate(){
+  if(path){path=null;hud();return}
+  if(complete())return show('map')
+  startNav(!!(held&&target.cross&&!needsClip()))
+}
+function updateProgress(){
+  if(!transition||clock<transition)return
+  transition=0
+  if(complete()){
+    if(practice||done.length===18){show('map');return}
+    let next=nodes.slice(target.id+1).concat(nodes).find(n=>!done.includes(n.id))
+    select(next)
+    if(s.travel!==false)startNav()
+  }else if(target.cross&&!held&&s.travel!==false)startNav()
+}
+function turn(to,f){player.yaw+=Math.atan2(Math.sin(to-player.yaw),Math.cos(to-player.yaw))*f}
+function walk(dt){
+  const moveX=joy[0]+(+!!keys.KeyD)-(+!!keys.KeyA),moveZ=joy[1]+(+!!keys.KeyS)-(+!!keys.KeyW)
+  const speed=dt*(s.ride?has(3)?12:8:4.05)
+  if(moveX||moveZ){
+    if(path){path=null;hud()}
+    let sc=speed/Math.max(1,Math.hypot(moveX,moveZ))
+    let xx=(moveX*Math.cos(player.yaw)+moveZ*Math.sin(player.yaw))*sc,zz=(moveZ*Math.cos(player.yaw)-moveX*Math.sin(player.yaw))*sc
+    for(let k=0;k<5;k++){
+      if(valid(player.x+xx/5,player.z))player.x+=xx/5
+      if(valid(player.x,player.z+zz/5))player.z+=zz/5
+    }
+    dirty=true
+  }
+  if(keys.ArrowLeft||keys.ArrowRight){player.yaw+=dt*(keys.ArrowLeft?1.8:-1.8);dirty=true}
+  if(path){
+    const oldX=player.x,oldZ=player.z
+    let arrive=advance(player,path,speed),d=dist(player,point)
+    let desired=d<1.83||arrive?point.yaw:Math.atan2(oldX-player.x,oldZ-player.z)
+    turn(desired,1-Math.exp(-dt*7.5));player.pitch+=(.038-player.pitch)*(1-Math.exp(-dt*7))
+    if(arrive&&Math.cos(player.yaw-point.yaw)>.9998){player.yaw=point.yaw;player.pitch=.038;path=null;hud()}
+    dirty=true
+  }
+  if(dirty)camera()
+}
+function homePos(){
+  let x=W*(W<621?.52:.812),y=H*(W<621?.68:.67)
+  if(H<480)y=H*.592
+  return {x,y}
+}
+function heldPhysics(dt){
+  if(!held)return
+  let lock=held.over?.i===held.i&&!needsClip()?1:0
+  held.turn+=(lock-held.turn)*(1-Math.exp(-dt*27))
+  if(!drag){
+    let p=homePos()
+    held.aim=place(p.x,p.y,1.25)
+    if(held.p.distanceTo(held.aim)<.0005&&held.vel.length()<.03&&held.turn<.001)return
+  }
+  let sub=Math.ceil(dt*130)
+  for(let k=0;k<sub;k++){
+    const ds=dt/sub
+    held.vel.addScaledVector(held.aim.clone().sub(held.p),ds*2280).multiplyScalar(Math.exp(-ds*61))
+    held.p.addScaledVector(held.vel,ds)
+  }
+  dirty=true
+}
+function movingLine(){
+  let b=new Batch(),p=held.p,i=held.i
+  const facing=cam.getWorldDirection(v()),right=v(1,0,0).applyQuaternion(cam.quaternion)
+  const q=cam.quaternion.clone().slerp(cam.quaternion.clone().setFromAxisAngle(v(0,1,0),target.cross?0:Math.PI/2),held.turn)
+  let behind=v(-.19,0,0).applyQuaternion(q).add(p),a=held.jack,points=[a,a.clone().add(v(.015,-.06,.204))]
+  if(held.guide&&held.clipped)points.push(held.guide)
+  let start=points.at(-1)
+  if(player.x>target.origin.x+2.6&&target.cross){
+    let h=3.45+i*.11,z=target.z+.65+i*.14
+    points.push(v(start.x,h-.32,z),v(start.x+.35,h,z))
+    if(behind.x>start.x+1)points.push(v(behind.x-.42,h-.18,z))
+    start=points.at(-1)
+  }
+  if(target.cross&&player.x>target.baseX+.94&&cam.getWorldDirection(v()).x>.70){
+    let corner=target.receiver.clone().add(v(-1.42,1.12,1.05))
+    points.push(corner.clone().add(v(0,1.58,0)),corner)
+    start=corner
+  }
+  let middle=start.clone().lerp(behind,.53)
+  middle.y=Math.max(.12,middle.y-Math.min(.56,start.distanceTo(behind)*.18+.09)-clamp(held.vel.y*.008,-.16,.16))
+  middle.addScaledVector(facing,-.096);middle.addScaledVector(right,clamp(-held.vel.x*.011,-.2,.2))
+  points.push(middle,behind,p)
+  b.tube(points,.038,colors[i],28,9)
+  const tip=new Batch();plug(tip,v(),i)
+  // Rotate the free plug into the selected port without moving the rack-side anchor.
+  for(let [tex,arr] of tip.groups){
+    for(let k=0;k<arr.length;k+=8){
+      const pt=v(arr[k],arr[k+1],arr[k+2]).applyQuaternion(q).add(p)
+      arr[k]=pt.x;arr[k+1]=pt.y;arr[k+2]=pt.z
+    }
+    if(!b.groups.has(tex))b.groups.set(tex,[]);b.groups.get(tex).push(...arr)
+  }
+  return b.seal()
+}
+function handHit(x,y){
+  return held&&(hit(held.p,x,y,.36,43)<1||dist({x,z:y},{x:homePos().x,z:homePos().y})<Math.max(48,H*.127)||held.clipped&&hit(held.guide,x,y,.21,25)<1)
+}
+cv.onpointerdown=e=>{
+  if(e.button!==0||modalName||drag||look)return
+  let x=e.clientX,y=e.clientY,id=e.pointerId
+  cv.setPointerCapture(id)
+  if(path){path=null;hud()}
+  if(!held){
+    let got=sourceHit(x,y)
+    if(got)take(got.n,got.t,x,y)
+    else{look={x,y,id};return}
+  }else if(!handHit(x,y)&&!portHit(x,y)&&!(needsClip()&&hit(held.guide,x,y)<1)){
+    look={x,y,id};return
+  }
+  if(held){drag={id,x,y};pull(x,y);hud()}
+}
+cv.onpointermove=e=>{
+  let x=e.clientX,y=e.clientY
+  if(look?.id===e.pointerId){
+    let speed=s.sense*2.66/Math.max(490,Math.min(W,H*1.35))
+    player.yaw-=(x-look.x)*speed;player.pitch=clamp(player.pitch-(y-look.y)*speed,-1.31,1.31)
+    look.x=x;look.y=y;dirty=true;camera()
+  }else if(drag?.id===e.pointerId){
+    pull(x,y,drag);drag.x=x;drag.y=y
+  }else if(e.pointerType==='mouse'){
+    hover=held?null:sourceHit(x,y)
+    cv.style.cursor=hover||handHit(x,y)||held&&portHit(x,y)?'grab':'default'
+  }
+}
+function up(e){
+  if(drag?.id===e.pointerId){
+    if(e.type!=='pointercancel'){pull(e.clientX,e.clientY,drag);drag=null;drop(e.clientX,e.clientY)}
+    else{drag=null;if(held)held.over=null}
+    hud()
+  }
+  if(look?.id===e.pointerId)look=null
+  if(stick===e.pointerId)resetStick()
+}
+cv.onpointerup=cv.onpointercancel=up
+cv.oncontextmenu=e=>e.preventDefault()
+function resetStick(){stick=null;joy=[0,0];$('knob').style.transform=''}
+function joystick(e){
+  if(e.pointerId!==stick)return
+  let r=$('stick').getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,d=Math.max(Math.hypot(x,y),r.width*.32)
+  joy=[x/d,y/d];$('knob').style.transform='translate('+joy[0]*65+'%,'+joy[1]*65+'%)'
+}
+$('stick').onpointerdown=e=>{stick=e.pointerId;e.currentTarget.setPointerCapture(stick);joystick(e)}
+$('stick').onpointermove=joystick;$('stick').onpointerup=$('stick').onpointercancel=up
+function resetInput(){keys={};drag=look=null;resetStick();if(held)held.over=null}
+onblur=resetInput
+onkeydown=e=>{
+  if(e.repeat)return
+  warm()
+  if(e.key==='Escape'){
+    if(modalName)close()
+    else if(held)releaseCable()
+    else if(path){path=null;hud()}
+    else show('gear')
+    return
+  }
+  if(modalName)return
+  keys[e.code]=true
+  if(e.code==='KeyM')show('map')
+  if(e.code==='KeyR')navigate()
+  if(e.code==='KeyE'&&!drag){
+    if(held){
+      if(needsClip()&&inView(held.guide)){held.clipped=true;sound('clip');hud()}
+      else if(!needsClip()&&inView(held.dest,target.cross))connect()
+      else navigate()
+    }else{
+      let t=target.links.find(t=>!(current(target)&1<<t.i)&&inView(t.free))
+      if(t)take(target,t);else navigate()
+    }
+  }
+}
+onkeyup=e=>keys[e.code]=false
+$('auto').onclick=()=>{if(!drag)navigate()}
+$('car').onclick=()=>{
+  if(held){releaseCable();return}
+  s.ride=1-s.ride;save();hud();dirty=true;tell(s.ride?'已登车，可手动驾驶或导航':'已下车')
+}
 function hud(){
-$('task').innerHTML='<div class="row"><b>'+cities[s.city]+' · 数据中心</b><small>'+done.length+' / 18</small></div><h3>'+(done.length===18?'全城已联通':'接通 '+target.name+' 配线台')+'</h3><small>'+(done.length===18?'在地图中选择下一站':near()?'点击「理线」整理跳线':'前往金色标记或自动导航')+'</small><div id="bar"><div style="width:'+done.length/18*100+'%"></div></div>'
-$('xp').textContent='◆ '+s.points
-label('car',s.ride?'下车':'工程车');truck.visible=!!s.ride
-label('nav',auto?'停止':'导航');$('nav').className=auto?'on':''
-label('act',done.length===18?'地图':near()?'理线':auto?'前往中':'找线')
-$('tips').innerText=matchMedia('(pointer:coarse)').matches?'左侧移动 · 右侧滑动转向':'WASD 移动　拖动转向　E 交互　R 导航'
-$('pin').hidden=done.length===18}
-function modal(title,html){open=true;auto=false;keys={};joy=[0,0];$('knob').style.transform='';drag=stick=null;$('shade').hidden=false;$('panel').innerHTML='<button id="close">×</button><h2>'+title+'</h2>'+html;$('close').onclick=closePanel;$('panel').scrollTop=0;hud()}
-function closePanel(){open=false;$('shade').hidden=true;hud()}
-$('shade').onclick=e=>{if(e.target===$('shade'))closePanel()}
-function navigate(){if(done.length===18)return map();auto=!auto;hud()}
-$('nav').onclick=navigate;$('car').onclick=()=>{s.ride=1-s.ride;save();hud();say(s.ride?'已登上工程车 · 可自动驾驶':'已下车')}
-function map(){
-modal('城市网络 · '+total()+' / 54','<div class="row">'+cities.map((c,i)=>'<button data-city="'+i+'" class="'+(i===s.city?'on':'')+'">'+c+' '+s.done[i].length+'/18</button>').join('')+'</div><p>选择未接通的配线台自动前往。绿色 ✓ 表示已完成。</p>'+[0,1,2].map(i=>'<article class="row">'+nodes.slice(i*6,i*6+6).map(n=>'<button style="padding:8px" data-node="'+n.id+'" '+(done.includes(n.id)?'disabled class="on"':'')+'>'+n.name+(done.includes(n.id)?' ✓':'')+'</button>').join('')+'</article>').join(''))
-document.querySelectorAll('[data-city]').forEach(b=>b.onclick=()=>{if(s.city!=b.dataset.city){s.city=+b.dataset.city;save();location.reload()}})
-document.querySelectorAll('[data-node]').forEach(b=>b.onclick=()=>{target=nodes[b.dataset.node];closePanel();auto=true;hud()})}
-$('map').onclick=map
-function tech(){
-modal('技术研发 · ◆ '+s.points,'<p>每接通一台获得 1 点。自动设备优先处理其他机柜，当前目标留给你。</p>'+research.map(([a,b,c],i)=>'<article><button data-tech="'+i+'">'+(has(i)?i<2?s.bots.includes(i)?'暂停':'启动':'已研发':'研发 ◆ '+c)+'</button><b>'+a+'</b><p>'+b+'</p></article>').join(''))
-document.querySelectorAll('[data-tech]').forEach((b,i)=>b.onclick=()=>{if(!has(i)){if(s.points<research[i][2])return say('研发点不足，先接通更多线路');s.points-=research[i][2];s.tech.push(i);ping()}if(i<2)s.bots=s.bots.includes(i)?s.bots.filter(j=>j!==i):[...s.bots,i];save();tech()})}
-$('tech').onclick=tech
-$('goals').onclick=()=>modal('任务与成就','<p>主线 · 接通三座城市的 54 个配线台。<br>支线 · 研发并启用巡检无人机和搬运机器人（'+[0,1].filter(i=>s.bots.includes(i)).length+'/2）</p>'+awards.map(([a,n])=>'<article>'+(s.ach.includes(a)?'<b>✓ '+a+'</b>':a+'　'+total()+' / '+n)+'</article>').join(''))
-$('settings').onclick=()=>{modal('设置','<p>光纤之城 · 01<br>用摇杆或 WASD 移动，拖动屏幕转向。点目标标记可自动前往，靠近后点理线。工程车可以手动驾驶或配合导航。</p><div class="row"><button id="sound">音效 '+(s.sound?'开':'关')+'</button><button id="quality">'+(s.quality?'高清画质':'流畅画质')+'</button><button id="full">切换全屏</button></div><p>进度自动保存在当前浏览器。清除网站数据会删除存档。</p>')
-$('sound').onclick=()=>{s.sound=!s.sound;ping();save();$('settings').click()}
-$('quality').onclick=()=>{s.quality=1-s.quality;resize();save();$('settings').click()}
-$('full').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{say('此浏览器不支持全屏')}}}
-function play(){
-if(done.length===18)return map()
-if(!near()){auto=true;hud();return}
-let n=target,count=3+(n.id+s.city)%3,arr=Array.from({length:count},(_,i)=>i),sel=-1
-let start=has(2)||parts.has(n.id)?1:0
-for(let j=count-1;j>start;j--){let k=start+Math.floor(Math.random()*(j-start));[arr[k],arr[j]]=[arr[j],arr[k]]}
-modal(n.name+' · 整理跳线','<p>依次点击右侧两个插头交换位置，让左右编号一致。</p><div id="board"></div><div class="row"><button id="hint">提示</button><button id="connect" class="primary">接通线路</button><b id="score"></b></div>')
-function draw(){
-let port=(v,i)=>'<button style="--wire:'+pal[v]+'" class="'+(sel===i?'sel':'')+'" data-p="'+i+'">0'+(v+1)+'</button>'
-$('board').innerHTML=arr.map((v,i)=>'<div style="grid-area:'+(i+1)+'/1">'+port(i,-2)+'</div><div style="grid-area:'+(i+1)+'/3">'+port(v,i)+'</div>').join('')+'<svg preserveAspectRatio="none" viewBox="0 0 300 '+count*48+'" style="grid-area:1/2/'+(count+1)+'/3">'+arr.map((v,i)=>'<path stroke="'+pal[v]+'" stroke-width="'+(sel===i?8:4)+'" d="M0 '+(24+48*v)+' C140 '+(24+48*v)+' 160 '+(24+48*i)+' 300 '+(24+48*i)+'"/>').join('')+'</svg>'
-$('score').textContent=arr.filter((v,i)=>v===i).length+' / '+count
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{let i=+b.dataset.p;if(i<0)return say('点击右侧两个插头来交换');if(sel<0)sel=i;else{[arr[i],arr[sel]]=[arr[sel],arr[i]];sel=-1}ping(420+i*75);draw()})}
-draw()
-$('hint').onclick=()=>{sel=arr.findIndex((v,i)=>v!==i);draw();say(sel<0?'已理顺，点击接通线路':'再点右侧 0'+(sel+1)+' 号插头')}
-$('connect').onclick=()=>{if(arr.some((v,i)=>v!==i))return say('还有线缆交叉，点击提示试试');closePanel();finish(n,'手动理线')}}
-$('pin').onclick=$('act').onclick=play
-onkeydown=e=>{if(e.key==='Escape')closePanel();if(open||e.repeat)return;keys[e.code]=1;if(e.code==='KeyE')play();if(e.code==='KeyR')navigate();if(e.code==='KeyM')map()}
-onkeyup=e=>keys[e.code]=0
-onblur=()=>{keys={};drag=stick=null;joy=[0,0];$('knob').style.transform=''}
-let oldX,oldY;$('world').onpointerdown=e=>{oldX=e.clientX;oldY=e.clientY;drag=e.pointerId;e.target.setPointerCapture(drag)}
-$('stick').onpointerdown=e=>{stick=e.pointerId;$('stick').setPointerCapture(stick);input(e)}
-function input(e){if(e.pointerId===drag){yaw-=(e.clientX-oldX)*.005;pitch=T.MathUtils.clamp(pitch-(e.clientY-oldY)*.004,-1.32,1.32);oldX=e.clientX;oldY=e.clientY}
-if(e.pointerId===stick){let r=$('stick').getBoundingClientRect(),x=e.clientX-r.left-r.width/2,y=e.clientY-r.top-r.height/2,f=Math.max(Math.hypot(x,y),r.width*.31);joy=[x/f,y/f];$('knob').style.transform='translate('+joy[0]*65+'%,'+joy[1]*65+'%)'}}
-onpointermove=input;onpointerup=onpointercancel=e=>{if(e.pointerId===drag)drag=null;if(e.pointerId===stick){stick=null;joy=[0,0];$('knob').style.transform=''}}
-let last=performance.now(),previous=false,tmp=new V()
+  let m=current(target),p=nextPoint(),remote=!!(held&&target.cross&&!needsClip()),near=p&&inView(p,remote)
+  $('tag').textContent=target.name
+  $('place').textContent=cities[s.city]+' · '+(practice?'练习':jobName(target))+'   '+count(m)+'/'+target.count
+  $('meter').innerHTML=target.links.map(t=>'<i style="background:'+((m&1<<t.i)?colors[t.i]:'#435c70')+'"></i>').join('')
+  $('points').innerHTML=icon('bolt')+s.points
+  $('lab').dataset.dot=+cost.some((c,i)=>!has(i)&&s.points>=c)
+  $('carview').hidden=!s.ride||!!held
+  $('carview').textContent='FC–07   /   '+(path?'AUTO':'DRIVE')
+  $('car').innerHTML=held?icon('back')+'收线':icon('car')+(s.ride?'下车':'工程车')
+  $('auto').innerHTML=path?icon('pause')+'停止':complete()?icon('map')+'地图':icon('auto')+(held&&target.cross&&!needsClip()?'去对柜':near?'对正':'导航')
+  $('ret').hidden=near||!!drag
+  let msg=icon('grab')+'按住线头，拖到同色插口'
+  if(path)msg=icon('auto')+'前往 '+target.name+(remote?' 对柜':'')+' · '+Math.ceil(dist(player,point))+' m'
+  else if(complete())msg=icon('ok')+(done.length===18?'本城已接通 · 地图可选其他城市':'已接通 '+target.name)
+  else if(!near&&!drag)msg=icon('auto')+(remote?'带线去右侧对柜 · 点「去对柜」':'点「导航」回到 '+target.name)
+  else if(held){
+    let pin='<strong style="color:'+colors[held.i]+'">0'+(held.i+1)+'</strong>'
+    if(needsClip())msg=icon('grab')+pin+' 先穿过中间的同色线扣'
+    else if(!drag&&remote&&!near)msg='带线前往对柜'
+    else if(held.over?.i===held.i)msg=icon('plug')+pin+' 松开接通'
+    else if(remote&&!near)msg=icon('grab')+'松手持线，再走向右侧对柜'
+    else msg=icon('plug')+pin+(drag?' 拖到发光插口松手':' 拖动手中线头接入同号口')
+  }else if(target.clip&&!(has(2)&&s.autoClip))msg=icon('grab')+'拖线穿过同色线扣，再接入插口'
+  else if(target.cross)msg=icon('grab')+'拿起线头，松手后带到右侧对柜'
+  else if(target.j||s.city)msg=icon('grab')+'按编号与颜色交叉接线'
+  if($('guide').innerHTML!==msg)$('guide').innerHTML=msg
+  let active=units.filter(u=>enabled(u.i))
+  $('assist').hidden=!active.length
+  if(active.length)$('assist').innerHTML=icon('fleet')+active.map(u=>(u.i?'搬运':'巡检')+' '+u.status).join('　')
+}
+function bots(dt){
+  for(let u of units){
+    if(!enabled(u.i))continue
+    let n=u.goal
+    if(!n||target===n||full(n)===mask(n)||s.zones[u.i]>=0&&n.l!==s.zones[u.i]){
+      const allowed=nodes.filter(t=>t!==target&&t!==units[1-u.i].goal&&mask(t)!==full(t)&&(s.zones[u.i]===-1||t.l===s.zones[u.i])&&(!u.i||!s.parts[s.city]?.includes(t.id)))
+      n=u.goal=allowed.sort((a,b)=>dist(u,a.origin)-dist(u,b.origin))[0]||null
+      u.work=0;u.road=n?route(u,{x:n.origin.x+.96,z:n.z+1.49}):route(u,{x:lane(u.x)+2.91,z:1.5+u.i})
+    }
+    if(!n){
+      u.status='待命'
+      advance(u,u.road,dt*2.8);continue
+    }
+    if(!advance(u,u.road,dt*(u.i?2.45:3.6)*(has(3)?1.5:1))){u.status=n.name+' 在途';continue}
+    u.work+=dt
+    let end=u.i?6:12
+    u.status=n.name+' '+Math.round(100*u.work/end)+'%'
+    if(u.work<end)continue
+    if(u.i){s.parts[s.city]??=[];s.parts[s.city].push(n.id)}
+    let num=0
+    for(let t of n.links){
+      if(mask(n)&1<<t.i)continue
+      s.work[u.i]++;num++;record(n,t.i,false)
+      if(num>=(!u.i&&has(5)?2:1))break
+    }
+    refresh(n,mask(n)===full(n))
+    if(mask(n)===full(n))tell(names[u.i]+' 已接通 '+n.name+' · +1 研发点')
+    u.goal=null;u.work=0;save();hud()
+  }
+}
+function ring(p,r,col,percent=1){
+  g.strokeStyle=col;g.lineWidth=2;g.beginPath();g.arc(p.x,p.y,r,-1.57,Math.PI*2*percent-1.57);g.stroke()
+}
+function aim(p,color,r,k=0){
+  if(!p)return
+  g.save();g.translate(p.x,p.y);g.strokeStyle=color;g.lineWidth=2.5;g.lineCap='round'
+  g.shadowColor=color;g.shadowBlur=9
+  for(let j=0;j<4;j++){g.beginPath();g.moveTo(r*.58,r*.83);g.lineTo(r,r*.83);g.lineTo(r,r*.38);g.stroke();g.rotate(Math.PI/2)}
+  if(k)ring({x:0,y:0},r+4,color)
+  g.restore()
+}
+function dot(p,r,color){g.beginPath();g.arc(p.x,p.y,r,0,Math.PI*2);g.fillStyle=color;g.fill()}
+function guideArrow(p){
+  if(!p||path||drag)return
+  let a=proj(p)
+  if(inView(p,!!(held&&target.cross&&!needsClip())))return
+  let h=Math.atan2(player.x-p.x,player.z-p.z)-player.yaw
+  let dx=-Math.sin(h),dy=-Math.cos(h)
+  let x=a?clamp(a.x,66,W-66):clamp(W/2+dx*W,60,W-60),y=a?clamp(a.y,H*.3,H*.66):clamp(H/2+dy*H,H*.3,H*.63)
+  g.save();g.translate(x,y);g.fillStyle='#0a1e2fee';g.strokeStyle=yellow;g.lineWidth=1.6;g.beginPath();g.roundRect(-48,-15,96,30,8);g.fill();g.stroke()
+  g.textAlign='center';g.font='bold 13px system-ui';g.fillStyle=yellow;g.fillText(target.name+'  '+Math.ceil(dist(p,player))+' m',0,5);g.restore()
+}
+function effects(){
+  g.clearRect(0,0,W,H)
+  if(modalName)return
+  if(path){
+    let before=player
+    for(let end of path){
+      let d=dist(before,end)
+      for(let j=(clock*1.5)%.55;j<d;j+=.55){
+        let p=v(before.x,.04,before.z).lerp(v(end.x,.04,end.z),j/d),a=proj(p)
+        if(inside(a)&&dist(player,p)<8){g.save();g.shadowColor=mint;g.shadowBlur=10;dot(a,clamp(17/dist(player,p),2,8),mint);g.restore()}
+      }
+      before=end
+    }
+  }else if(!complete()){
+    let t=target.links.find(t=>!(current(target)&1<<t.i)),p=nextPoint()
+    guideArrow(p)
+    if(held){
+      let near=inView(p,!!(target.cross&&!needsClip())),snap=held.over?.i===held.i&&!needsClip()
+      if(near){
+        let pos=proj(p),col=colors[held.i]
+        let radius=clamp(H*cam.projectionMatrix.elements[5]*(needsClip()?.1:.145)/p.distanceTo(cam.position),18,104)
+        aim(pos,col,radius+3*Math.sin(clock*5),snap)
+        if(s.help&&!snap){
+          let a=proj(held.p)
+          if(a){
+            g.save();g.strokeStyle=col;g.globalAlpha=.65;g.lineWidth=2;g.setLineDash([4,7]);g.lineDashOffset=-clock*18
+            g.beginPath();g.moveTo(a.x,a.y);g.quadraticCurveTo((a.x+pos.x)*.5,(a.y+pos.y)*.5-22,pos.x,pos.y);g.stroke();g.restore()
+          }
+        }
+      }
+      if(!drag){const a=proj(held.p);if(a)aim(a,colors[held.i],clamp(.143*H*cam.projectionMatrix.elements[5]/1.25,28,155))}
+      if(held.over&&held.over.i!==held.i)aim(proj(held.over.dest),'#ff7666',25)
+    }else if(t&&inView(t.free)){
+      const n=hover?.n===target?hover.t:t,q=proj(n.free)
+      if(hover||s.help&&s.drags<3){
+        const size=clamp(H*cam.projectionMatrix.elements[5]*.147/n.free.distanceTo(cam.position),22,100)
+        aim(q,colors[n.i],size+Math.sin(clock*4)*2)
+        if(!hover&&s.help&&s.drags===0&&!target.cross&&!target.clip){
+          let dest=proj(n.dest)
+          if(dest){
+            const u=(clock*.45)%1
+            g.save();g.globalAlpha=.6;g.strokeStyle=colors[n.i];g.setLineDash([4,8]);g.lineDashOffset=-clock*20;g.lineWidth=2;g.beginPath();g.moveTo(q.x+size,q.y);g.lineTo(dest.x-size,dest.y);g.stroke();g.globalAlpha=1
+            let x=q.x+size+(dest.x-q.x-size*2)*u,y=q.y+(dest.y-q.y)*u
+            g.shadowColor=colors[n.i];g.shadowBlur=12;dot({x,y},5,'white');g.restore()
+          }
+        }
+      }
+    }
+  }
+  passed=passed.filter(a=>clock-a.time<.58)
+  for(let a of passed){
+    let q=proj(a.p),u=(clock-a.time)/.58;if(!q)continue
+    g.save();g.globalAlpha=1-u;g.shadowColor=colors[a.i];g.shadowBlur=15;ring(q,12+u*52,colors[a.i])
+    for(let j=0;j<12;j++)dot({x:q.x+Math.cos(j*1.92)*u*(55+j*4),y:q.y+Math.sin(j*1.92)*u*77+30*u*u},3-u*2,colors[a.i]);g.restore()
+  }
+  if(anim){
+    let u=(clock-anim.time)/.91
+    if(u>=1){anim=null;return}
+    let f=u*(anim.line.length-1),k=Math.floor(f),a=proj(anim.line[k].clone().lerp(anim.line[k+1],f-k))
+    if(a){g.save();g.shadowColor=colors[anim.i];g.shadowBlur=19;dot(a,7,colors[anim.i]);dot(a,4,'white');g.restore()}
+  }
+}
+function display(){
+  if(!dirty)return
+  let base=[],extra=[]
+  const near=player.z> -31.97&&player.z<3.75
+  for(let l=0;l<3;l++)if(!near||[0,-10,10][l]===lane(player.x))base.push(rooms[l])
+  for(let n of nodes)if((!near||lane(player.x)===n.baseX)&&dist(player,n.origin)<25){
+    base.push(stations[n.id],leads[n.id])
+  }
+  if(held)extra.push(movingLine())
+  for(let u of units)if(has(u.i)&&dist(u,player)<17)extra.push(machine(u.i,v(u.x,u.i?.33:2.47+.085*Math.sin(clock*3),u.z),enabled(u.i)))
+  engine.draw(base,extra,[player.x,player.z,player.yaw,player.pitch,s.ride,rev].join('/'),moving)
+  for(let b of extra)b.dispose()
+  dirty=false
+}
+let last=performance.now(),moving=false,still=0
 function frame(now){
-let dt=Math.min(.08,(now-last)/1000);last=now;elapsed+=dt
-if(!open){
-bots(dt)
-let u=joy[0]+(keys.KeyD||0)-(keys.KeyA||0),v=joy[1]+(keys.KeyS||0)-(keys.KeyW||0),speed=dt*(s.ride?7:3.4)*(has(3)&&s.ride?1.5:1)
-if(u||v){if(auto){auto=false;hud()}let f=speed/Math.max(1,Math.hypot(u,v)),x=px+(u*Math.cos(yaw)+v*Math.sin(yaw))*f,z=pz+(v*Math.cos(yaw)-u*Math.sin(yaw))*f
-let valid=(a,b)=>Math.abs(a)<=12&&b>=-33&&b<=3&&(b>1.34||b< -31.34||Math.abs(a-lane(a))<1.47)
-if(valid(x,pz))px=x;if(valid(px,z))pz=z}
-if(auto){
-let pos={x:px,z:pz},arrive=move(pos,target.stop,target.z,speed),dx=px-pos.x,dz=pz-pos.z
-let aim=arrive||near()?Math.atan2(px-target.x,pz-target.z):Math.atan2(dx,dz)
-yaw+=Math.atan2(Math.sin(aim-yaw),Math.cos(aim-yaw))*Math.min(1,dt*7);pitch*=1-dt*6;px=pos.x;pz=pos.z
-if(arrive){auto=false;yaw=aim;pitch=-.12;hud();ping()}}
-if(previous!==near()){previous=near();hud()}
-cam.position.set(px,1.56+(s.ride?.16:0),pz);cam.rotation.set(pitch,yaw,0,'YXZ');cam.updateMatrixWorld()
-tmp.set(target.x,2.55,target.z).project(cam)
-let x=tmp.z>1?(tmp.x>0?0:1):.5+.5*tmp.x,y=tmp.z>1?.5:.5-.5*tmp.y
-$('pin').style.left=T.MathUtils.clamp(x*innerWidth,66,innerWidth-66)+'px';$('pin').style.top=T.MathUtils.clamp(y*innerHeight,innerWidth<580?210:innerHeight*.34,innerHeight*.66)+'px'
-$('pin').innerText=target.name+'  ·  '+(near()?'理线':Math.ceil(dist())+' m')
-renderer.render(scene,cam)}
-requestAnimationFrame(frame)}
-hud();requestAnimationFrame(frame)
+  let dt=clamp((now-last)/1000,.001,.19);last=now
+  if(!modalName&&!document.hidden){
+    clock+=dt;updateProgress();walk(dt);bots(dt);heldPhysics(dt)
+    if(soft){
+      let m=!!(path||look||joy[0]||joy[1]||keys.KeyW||keys.KeyA||keys.KeyS||keys.KeyD||keys.ArrowLeft||keys.ArrowRight)
+      if(m)still=clock+.12
+      m=m||clock<still
+      if(m!==moving){moving=m;dirty=true}
+    }
+    if(clock-lastUI>.18&&(dirty||path||drag||s.bots.length)){hud();lastUI=clock}
+    if(clock-lastDraw>1/(soft?25:40)&&units.some(u=>has(u.i)&&dist(u,player)<17))dirty=true
+    if(dirty){display();lastDraw=clock}
+    effects()
+  }
+  requestAnimationFrame(frame)
+}
+function close(){modalName='';$('veil').hidden=true;hud();dirty=true}
+function show(kind){
+  resetInput();modalName=kind;path=null
+  const titles={map:'机房地图',lab:'技术研发',fleet:'自动化机组',goals:'任务与成就',gear:'设置与操作'}
+  const sections={map:mapMenu,lab:labMenu,fleet:fleetMenu,goals:goalMenu,gear:settings}
+  $('box').innerHTML='<button id="close" aria-label="关闭">'+icon('close')+'</button><h2>'+titles[kind]+'</h2>'+sections[kind]()
+  $('veil').hidden=false;$('close').onclick=close
+  $('box').scrollTop=0
+}
+for(let id of ['map','lab','fleet','goals','gear'])$(id).onclick=()=>show(id)
+$('veil').onclick=e=>{if(e.target===$('veil'))close()}
+const btn=(key,val,title,on=false)=>'<button data-key="'+key+'" data-val="'+val+'" class="'+(on?'on':'')+'">'+title+'</button>'
+const row=(title,desc,action)=>'<div class="list spread"><div>'+title+'<small>'+desc+'</small></div>'+action+'</div>'
+function mapMenu(){
+  return '<div class="tabs">'+cities.map((c,i)=>btn('city',i,c+' '+s.done[i].length+'/18',i===s.city)).join('')+'</div><p>选择机柜自动前往。已接通的机柜可重练，保留原进度。</p><div class="grid">'+nodes.map(n=>'<button data-key="station" data-val="'+n.id+'" class="'+(mask(n)===full(n)?'on':n===target?'here':'')+'">'+n.name+'<small>'+(mask(n)===full(n)?'✓ 重练':amount(n)+' / '+n.count)+'</small></button>').join('')+'</div><footer>01 直连　02 穿扣　03 跨柜　04 交叉　05 穿扣　06 桥接<br>切换机柜时手中的线会收回，已接通的线会保留。</footer>'
+}
+function labMenu(){
+  return '<p>剩余 <b>'+s.points+' 研发点</b> · 首次接通整台机柜可得 1 点</p>'+names.map((name,i)=>row(name,info[i],has(i)?i<2?btn('fleet',0,'管理'):i===2?btn('clip',0,s.autoClip?'已开启':'已关闭',s.autoClip):'<b>已研发</b>':btn('buy',i,'研发 · '+cost[i]+' 点',s.points>=cost[i]))).join('')
+}
+function fleetMenu(){
+  return '<p>机组在游玩时自动作业，避开你正在处理的机柜。可分别指定通道。</p>'+units.map(u=>{
+    let i=u.i
+    return row(names[i],(has(i)?enabled(i)?u.status:'已暂停':'待研发')+' · 累计接线 '+s.work[i]+' 根',has(i)?btn('run',i,enabled(i)?'暂停':'启动',enabled(i)):btn('lab',0,'去研发'))+'<div class="tabs">'+['全部','A 区','B 区','C 区'].map((x,k)=>btn('zone',i*10+k,x,s.zones[i]===k-1)).join('')+'</div><p>'+info[i]+'</p>'
+  }).join('')+'<footer>搬运机器人每台只配送一次。无人机会继续处理余下的线路。</footer>'
+}
+function goalMenu(){
+  let tasks=[['初次接通',total(),1],['手工艺人',s.drags,12],['过扣高手',s.clips,6],['跨柜布线',s.remote,6],['机组就绪',s.bots.length,2],['点亮一城',Math.max(...s.done.map(c=>c.length)),18],['全网联通',total(),54]]
+  return '<p>已接通 <b>'+total()+' / 54 台</b>　手动布线 <b>'+s.meters.toFixed(1)+' 米</b></p>'+tasks.map(([a,b,n])=>row(a,'<progress style="accent-color:#67f5d4" value="'+b+'" max="'+n+'"></progress>',b>=n?'<b>已完成</b>':b+' / '+n)).join('')
+}
+function settings(){
+  return '<p>按住左侧彩色线头拖到同色插口，松开接通。遇到线扣，先把线头拖过同色线扣。中途松手可以握住线头走动，再从手中继续拖线。</p><p>左摇杆或 WASD 移动，拖动空处转向。跨柜时可用「去对柜」。R 导航，E 辅助拿线或接线，M 地图，Esc 收线或关闭。</p><div class="row">'+btn('sound',0,'音效 '+(s.sound?'开':'关'))+btn('quality',0,s.quality?'高清画质':'流畅画质')+btn('help',0,'引导 '+(s.help?'开':'关'))+btn('travel',0,'自动转场 '+(s.travel!==false?'开':'关'))+btn('sense',0,'转向 '+s.sense+'×')+btn('screen',0,'切换全屏')+(soft?'':btn('cpu',0,'兼容模式'))+'</div><footer>光纤之城 2.0　·　'+engine.name+'　·　'+(saveFail?'本地存储不可用':'本地自动存档')+'<br>请在原浏览器中继续。清除网站数据会删除进度。</footer>'
+}
+$('box').onclick=async e=>{
+  let b=e.target.closest('[data-key]');if(!b)return
+  let k=b.dataset.key,i=Number(b.dataset.val),scroll=$('box').scrollTop
+  if(k==='station'){releaseCable(true);select(nodes[i],done.includes(i));close();startNav();return}
+  if(k==='city'){
+    if(i!==s.city){let old=s.city;s.city=i;save();if(!saveFail)location.reload();else{s.city=old;tell('浏览器没有允许存储，无法切换城市',yellow)}}
+    return
+  }
+  if(k==='buy'){
+    if(s.points<cost[i]){tell('先接通整台机柜，获得研发点',yellow);return}
+    if(!has(i)){s.tech.push(i);s.points-=cost[i];if(i<2){s.bots.push(i);units[i].x=target.baseX+2.15;units[i].z=target.z+1.35}sound('finish');tell(names[i]+' 已启用')}
+  }
+  if(k==='lab'||k==='fleet'){show(k);return}
+  if(k==='run'){if(enabled(i)){s.bots=s.bots.filter(a=>a!==i);units[i].goal=null}else s.bots.push(i)}
+  if(k==='zone'){let u=Math.floor(i/10);s.zones[u]=i%10-1;units[u].goal=null}
+  if(k==='clip')s.autoClip=!s.autoClip
+  if(k==='help')s.help=!s.help
+  if(k==='travel')s.travel=s.travel===false
+  if(k==='quality'){s.quality=1-s.quality;resize()}
+  if(k==='sense')s.sense=s.sense===1?1.4:s.sense===1.4?.7:1
+  if(k==='sound'){s.sound=!s.sound;warm();sound('tap')}
+  if(k==='cpu'){softwareMode();return}
+  if(k==='screen'){
+    try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{tell('当前浏览器不支持全屏',yellow)}
+    return
+  }
+  save();show(modalName);$('box').scrollTop=scroll
+}
+hud();display();$('load').hidden=true;requestAnimationFrame(frame)
