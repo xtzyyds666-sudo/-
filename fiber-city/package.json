@@ -1,9 +1,9 @@
 {
   "private": true,
   "scripts": {
-    "build": "npm run build:cpu && esbuild game.js --bundle --minify --outfile=dist/game.js && esbuild draw-worker.js --bundle --minify --outfile=dist/draw-4.js && cp index.html dist/ && cp node_modules/three/LICENSE dist/three-license.txt",
+    "build": "npm run build:cpu && esbuild game.js --bundle --minify --outfile=dist/game.js && esbuild draw-worker.js --bundle --minify --outfile=dist/draw-5.js && cp index.html dist/ && cp node_modules/three/LICENSE dist/three-license.txt",
     "test": "npm run build:cpu && node verify.mjs && node render-test.mjs",
-    "build:cpu": "mkdir -p dist && asc raster.ts --runtime stub --noAssert --optimize --outFile dist/fiber-4.wasm"
+    "build:cpu": "mkdir -p dist && asc raster.ts --runtime stub --noAssert --optimize --outFile dist/fiber-5.wasm"
   },
   "dependencies": {
     "three": "0.170.0",

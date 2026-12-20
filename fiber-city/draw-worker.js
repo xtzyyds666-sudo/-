@@ -17,9 +17,10 @@ self.onmessage=async({data:d})=>{
     const {w,h,player,drag}=d
     if(surface.width!==w||surface.height!==h)engine.size(w,h)
     cam.aspect=d.aspect;cam.fov=d.fov;cam.updateProjectionMatrix()
-    cam.position.set(player.x,d.eye,player.z)
+    cam.position.set(...d.camera)
     cam.rotation.set(player.pitch,player.yaw,0,'YXZ')
     cam.updateMatrixWorld()
+    state.dual=d.dual;state.job=d.job;state.lift=d.lift;state.links=d.links;state.runs=d.runs
     state.levels=d.levels;state.active=d.active;state.ride=d.ride
     for(const [id,quantity,bits] of d.changed){
       net.count[id]=quantity;state.sockets[id]=bits

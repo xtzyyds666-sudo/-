@@ -133,6 +133,25 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 #carview{display:flex;align-items:center;justify-content:center;left:50%;width:auto;transform:translateX(-50%);bottom:0;height:8.4%;font:700 clamp(10px,1.85vh,16px) monospace;padding:0;color:var(--mint);white-space:nowrap;background:none;clip-path:none}
 .riding #guide{bottom:calc(var(--B) + 13vh)}
 @media(max-width:680px) and (min-height:481px){.riding #guide{bottom:calc(var(--B) + 132px)}#carview{height:4.3%;font-size:10px}}
+#taskstate,#mode{position:absolute;background:#081c2bea;box-shadow:0 3px 9px #0003;display:flex;align-items:center;gap:7px;border-radius:10px;font-weight:650;white-space:nowrap}
+#mode{bottom:calc(var(--B) + 64px);right:var(--R);padding:8px 14px;border-color:#75eccc99;color:#8dfcdf;min-height:42px}
+#mode svg{height:19px;width:19px}
+#taskstate{left:50%;transform:translateX(-50%);top:calc(var(--T) + 66px);font-size:14px;padding:6px 14px;color:#eeffff;border:1px solid var(--wire)}
+#taskstate:before{content:"";background:var(--wire);width:9px;height:9px;border-radius:6px;box-shadow:0 0 8px var(--wire)}
+.dual #mode{color:#b9cfe0;border-color:#b0d9ef61}
+.dual #guide b{color:var(--mint)}
+@media(max-height:550px),(max-width:970px){#mode{font-size:12px;bottom:calc(var(--B) + 60px);padding:5px 9px;min-height:36px}#mode svg{height:16px;width:16px}#taskstate{top:calc(var(--T) + 48px);font-size:12px;padding:5px 10px;gap:5px}}
+@media(max-width:680px) and (min-height:481px){
+#taskstate{top:calc(var(--T) + 112px)}
+.dual #assist{top:calc(var(--T) + 146px)}
+.dual #metrics{top:calc(var(--T) + 181px)}
+#mode{bottom:calc(var(--B) + 83px)}
+}
+@media(max-width:740px) and (max-height:480px){
+#taskstate{left:46%;font-size:11px}#mode{bottom:calc(var(--B) + 54px);min-height:31px}
+.dual #guide{left:42%;padding:6px 9px;font-size:11px}
+#metrics{top:calc(var(--T) + 50px);font-size:10px}
+}
 </style></head>
 <body>
 <canvas id="world" aria-label="机房第一人称布线区"></canvas><canvas id="fx"></canvas>
@@ -145,9 +164,11 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 <div id="stick"><div id="knob"></div></div><div id="pc"><kbd>WASD</kbd>移动<span>拖动空处转向</span><kbd>E</kbd>接线</div>
 <div id="bottom"><button id="car"></button><button id="auto"></button><button id="grab"></button></div>
 <div id="guide"></div>
+<div id="taskstate" hidden></div>
+<button id="mode" type="button"></button>
 </div>
 <div id="veil" hidden><section id="box" class="glass" role="dialog" aria-modal="true"></section></div>
 <div id="notice" hidden role="status"></div>
 <div id="load"><div><b>光纤之城</b><p>正在连接机房…</p></div></div>
-<script src="game.js?v=4.0.0"></script>
+<script src="game.js?v=5.0.0"></script>
 </body></html>

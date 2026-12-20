@@ -123,7 +123,7 @@ const blankPanel=texture('backboard',1024,768,(c,w,h)=>{
       rect(c,x+4,y+18,22,30,'#030812')
       rect(c,x+10,y+17,10,5,'#667079')
       for(let k=0;k<5;k++)rect(c,x+6+4*k,y+40,2,7,'#ce9d55')
-      rect(c,x+9,y+56,12,4,'#6d8394')
+      text(c,String(i*20+j+1),x+15,y+65,14,'#cddce7','center','monospace')
     }
     rect(c,292,y+15,6,39,colors[i]);rect(c,985,y+15,6,39,colors[i])
     text(c,String(i+1).padStart(2,'0'),215,y+48,35,colors[i],'center','monospace')
@@ -367,7 +367,7 @@ export function sign(l,bay){
     for(let d of [-1,1])b.box(2.32+d*.96,3.833,-.26,.048,.33,.073,edge)
   return b.seal()
 }
-export function plug(b,p,i){
+export function plug(b,p,i,number=null){
   b.at(p)
   b.box(-.049,0,0,.233,.163,.155,colors[i])
   b.box(-.048,0,0,.205,.187,.127,colors[i])
@@ -378,8 +378,8 @@ export function plug(b,p,i){
   b.box(.15,0,0,.14,.135,.127,'#b4d2d9')
   b.box(.125,.081,0,.168,.026,.076,edge)
   for(let j=0;j<6;j++)b.box(.156,-.043+j*.018,.065,.106,.01,.011,'#ffca62')
-  b.face(-.023,0,.083,.126,.105,texture('boot'+i,128,100,(c,w,h)=>{
-    rect(c,0,0,w,h,ink);text(c,'0'+(i+1),64,76,78,'white','center','monospace')
+  b.face(-.023,0,.083,.126,.105,texture('boot'+(number===null?'r'+i:'p'+number),128,100,(c,w,h)=>{
+    rect(c,0,0,w,h,ink);text(c,String(number??(i+1)).padStart(2,'0'),64,74,number>=100?57:71,'white','center','monospace')
   }))
 }
 export function machine(i,active){
@@ -458,5 +458,60 @@ export function cockpit(){
     b.box(.162*d,-.247,-.403,.03,.021,.018,ink)
     b.box(.162*d,-.245,-.392,.017,.008,.007,d===1?yellow:mint)
   }
+  return b.seal()
+}
+
+// The loose ends, hanging bay and first-person probe are original three-dimensional meshes.
+export function loosePile(){
+  const b=new Batch()
+  for(let j=0;j<25;j++){
+    const path=[],t=j*3.883
+    for(let i=0;i<=14;i++){
+      const a=i*.44+t,r=.56+.29*Math.sin(t+a*3)+.12*Math.cos(t*.78)
+      path.push(v(-1.19+r*Math.cos(a)+.12*Math.sin(t),.093+j*.011+.057*Math.sin(3*a+t),.97+.61*r*Math.sin(a)))
+    }
+    b.tube(path,.018,colors[(3*j+2)%10],22,5)
+  }
+  return b.seal()
+}
+export function hangingBay(){
+  const b=new Batch()
+  b.box(-.26,4.69,.826,2.24,.156,.335,ink)
+  b.box(-.26,4.64,1.006,2.17,.034,.028,yellow)
+  for(let j=0;j<23;j++){
+    const x=-1.25+j*.09,dy=.15*Math.sin(j*2.2)
+    b.tube([v(x,4.68,.867),v(x-.059,4.425,.91),v(x+.025,4.107+dy,1.004),v(x,3.93+dy,1.163)],.029,colors[(j*7)%10],9,6)
+    b.box(x,3.893+dy,1.163,.074,.127,.073,ink)
+    b.box(x,3.831+dy,1.163,.061,.081,.069,colors[(j*7)%10])
+  }
+  return b.seal()
+}
+export function railings(){
+  const b=new Batch()
+  for(const d of [-1,1]){
+    b.tube([v(d*.38,-.26,-.516),v(d*.213,-.248,-.49),v(d*.153,-.298,-.449)],.012,metal,6,8)
+    b.box(d*.245,-.25,-.492,.089,.028,.03,yellow)
+    b.box(d*.225,-.31,-.495,.027,.121,.027,ink)
+  }
+  b.box(0,-.318,-.51,.49,.06,.044,metal)
+  return b.seal()
+}
+export function probe(col,portrait){
+  const b=new Batch(),c=colors[col],side=portrait?.104:.141,z=portrait?-.343:-.362
+  // Angled rubber boot, strain relief, contacts and a gloved grip.
+  const p=v(side,-.103,z),axis=v(.49,-.56,.73).normalize()
+  const along=t=>p.clone().addScaledVector(axis,t)
+  const barrel=(a,d,r,color)=>b.tube([along(a),along(d)],r,color,1,14)
+  barrel(.028,.219,.03,'#142739')
+  barrel(0,.043,.016,edge);barrel(-.004,.003,.011,yellow)
+  barrel(.021,.031,.024,ink);barrel(.033,.092,.033,c)
+  barrel(.047,.053,.034,edge);barrel(.089,.102,.035,ink)
+  barrel(.099,.151,.03,c)
+  for(let i=0;i<5;i++)barrel(.121+.009*i,.126+.009*i,.032,ink)
+  for(let j=0;j<4;j++){
+    const a=along(.158+j*.018)
+    b.tube([a.clone().add(v(-.043,-.024,.005)),a.clone().add(v(-.018,.006,.021)),a.clone().add(v(.009,.018,.018)),a.clone().add(v(.024,.01,-.006))],.011,'#b7ccd8',6,7)
+  }
+  b.tube([along(.205),along(.237),v(side+.13,-.31,z+.16)],.012,c,6,9)
   return b.seal()
 }

@@ -1,5 +1,7 @@
 import {v,cam,Batch,clamp} from './render.js'
 import {station,segment,sign,header,connector,rowLead,completed,slotX,plug,cockpit,rotors,machine,colors,grabPos,portPos,metal,mint,yellow} from './art.js'
+import {loosePile,hangingBay,railings,probe} from './art.js'
+import {cablePath} from './links.js'
 import {dist,lane} from './route.js'
 import {lanes,nodes,rows} from './layout.js'
 
@@ -84,6 +86,58 @@ export function scenery(engine,s,net){
       offset-=length;point=end
     }
   }
+  const accessories=new Map()
+  let circuit=null,jobKey='',history=null,historyKey=-1
+  function field(job,extra,base){
+    // Keep the most recent completed routes visible with both boots seated.
+    if(historyKey!==s.links){
+      history?.dispose();history=null;historyKey=s.links
+      if(s.runs?.length){
+        const b=new Batch()
+        s.runs.forEach((line,k)=>{
+          const col=colors[line.color],dy=.038+.0018*k,offset=(k-3.5)*.057
+          const via=cablePath(line).map(p=>v(p.x+offset,dy,p.z+offset))
+          for(let i=1;i<via.length;i++)b.tube([via[i-1],via[i]],.022,col,1,7)
+          for(const [n,slot,floor] of [[nodes[line.a],line.pa,via[0]],[nodes[line.b],line.pb,via.at(-1)]]){
+            const p=portPos(n,slot)
+            b.box(p.x,p.y,.14+n.z,.087,.103,.154,col)
+            b.tube([p,p.clone().add(v(0,-.038,.12)),v(p.x,.081,n.z+.55),v(p.x,dy,n.z+1.15+offset)],.021,col,10,7)
+            b.tube([v(p.x,dy,n.z+1.15+offset),floor],.021,col,1,7)
+          }
+        })
+        history=b.seal()
+      }
+    }
+    if(history)base.push(history)
+    const key=job?[job.a,job.b,job.pa,job.color,job.stage].join('/'):null
+    if(key!==jobKey){
+      circuit?.dispose();circuit=null;jobKey=key
+      if(job?.stage>=2){
+        const b=new Batch(),a=nodes[job.a],end=nodes[job.b],col=colors[job.color]
+        const start=portPos(a,job.pa)
+        const via=cablePath(job).map(p=>v(p.x,.056,p.z))
+        const last=v(end.origin.x-1.16,.44,end.z+1.22)
+        const bend=v(start.x,.083,a.z+1.74)
+        b.tube([start,start.clone().add(v(0,-.04,.24)),v(start.x,.10,a.z+.89),bend],.034,col,13,7)
+        const run=[bend,...via,v(last.x,.058,last.z+.20),last]
+        for(let i=1;i<run.length;i++)b.tube([run[i-1],run[i]],.038,col,1,7)
+        b.box(start.x,start.y,start.z,.096,.121,.244,col)
+        b.box(start.x,start.y,start.z+.124,.071,.048,.048,mint)
+        if(job.stage===2)plug(b,last,job.color,job.pb+1)
+        circuit=b.seal()
+      }
+    }
+    if(circuit)extra.push(circuit)
+    if(job&&job.stage!==2){
+      const portrait=cam.aspect<1.15
+      const hand=model(accessories,'glove'+job.color+portrait,()=>probe(job.color,portrait))
+      hand.rider=true;extra.push(hand)
+    }
+    if(s.lift>0){
+      const rails=model(accessories,'rails',railings)
+      rails.rider=true;base.unshift(rails)
+    }
+  }
   function draw(player,drag,clock,moving,path){
     const base=[],extra=[],temporary=[]
     const center=Math.round((4-player.z)/6),l0=lane(player.x)/10
@@ -91,7 +145,7 @@ export function scenery(engine,s,net){
     const horiz=Math.atan(1/cam.projectionMatrix.elements[0])
     const dotLimit=Math.cos(Math.min(1.57,horiz+.3+Math.abs(player.pitch)*.67))
     const test=(x,z,r)=>{let dx=x-player.x,dz=z-player.z;return dx*f.x+dz*f.z+r>=dotLimit*Math.hypot(dx,dz)}
-    let key=[player.x,player.z,player.yaw,player.pitch,s.ride]
+    let key=[...cam.position.toArray(),player.yaw,player.pitch,s.ride,s.dual,s.lift,s.links]
     const visible=[]
     for(let q=Math.max(0,center-6);q<=Math.min(27,center+6);q++){
       const z=4-6*q
@@ -119,12 +173,17 @@ export function scenery(engine,s,net){
           key.push(Number(done))
           base.push(model(headers,n.id,()=>header(n)))
           base.push(model(racks,2*bay+Number(done),()=>station(bay,done)).place(n.origin))
+          if(s.dual){
+            base.push(model(accessories,'bay',hangingBay).place(n.origin))
+            base.push(model(accessories,'pile',loosePile).place(n.origin))
+          }
           if(net.count[n.id])extra.push(...wiring(n))
         }
         if(j%2===0)base.push(model(signs,l*4+bay,()=>sign(l,bay)).place(loc))
       }
       base.push(model(segments,id,()=>segment(l,bay,j,detail)).place(loc))
     }
+    field(s.dual?s.job:null,extra,base)
     if(s.ride)base.unshift(bars)
     if(path)trail(player,path,clock,extra)
     if(drag?.tip)temporary.push(movingLine(drag.n,drag.tip,drag.row))

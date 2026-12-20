@@ -85,3 +85,48 @@ for(const [d,r] of [[1,0],[0,1],[6,6]]){
   assert.ok(Object.values(s.sockets).every(k=>k.length===10&&k.every(x=>x===1048575)))
   console.log('PASS all cabinets with drone Lv.'+d+' and van Lv.'+r+' in '+time.toFixed(1)+' simulated seconds',s.made)
 }
+
+import {resumeLinks,takeLine,goalOf,socketOf,patch,cablePath} from './links.js'
+{
+  const s=restore(),net=network(s)
+  resumeLinks(s,null)
+  assert.equal(s.dual,true)
+  const j=takeLine(s,net,nodes[0],2)
+  assert.equal(takeLine(s,net,nodes[0],3),null)
+  assert.deepEqual([j.a,j.pa,j.b,j.pb],[0,28,1,32])
+  assert.equal(patch(s,net,nodes[0],29),null)
+  assert.equal(patch(s,net,nodes[1],28),null)
+  assert.equal(patch(s,net,goalOf(j),socketOf(j)).first,true)
+  assert.equal(net.stats.total,0)
+  assert.equal(s.credits,0)
+  assert.equal(patch(s,net,goalOf(j),socketOf(j)),null)
+  j.stage=3
+  const raw=JSON.parse(JSON.stringify(s)),saved=restore(raw),net2=network(saved)
+  resumeLinks(saved,raw)
+  const result=patch(saved,net2,goalOf(saved.job),socketOf(saved.job))
+  assert.deepEqual([result.earned,net2.stats.total,saved.links,saved.runs.length],[80,40,1,1])
+  assert.equal(patch(saved,net2,nodes[1],32),null)
+  assert.equal(saved.credits,80)
+  const high=takeLine(saved,net2,nodes[1],5,true)
+  patch(saved,net2,goalOf(high),socketOf(high))
+  net2.connect(nodes[high.a],200,0);net2.connect(nodes[high.b],200,1)
+  const before=saved.credits
+  high.stage=3
+  assert.equal(patch(saved,net2,goalOf(high),socketOf(high)).newPorts,0)
+  assert.equal(saved.credits-before,70)
+  assert.equal(saved.highLinks,1)
+  assert.equal(net2.stats.total,420)
+  resumeLinks(saved,{job:{a:0,b:999,stage:3}})
+  assert.equal(saved.job,null)
+}
+{
+  const s=restore(),net=network(s)
+  resumeLinks(s,null)
+  for(const n of nodes)for(let k=0;k<12;k++){
+    s.links=k;s.job=null
+    const j=takeLine(s,net,n,k%10)
+    assert.ok(nodes[j.b]&&n!==nodes[j.b])
+    assert.equal(cablePath(j).every(p=>valid(p.x,p.z)),true)
+  }
+}
+console.log('PASS two-end jobs, wrong socket, restore, rig payout, automated race and 4608 cable routes')

@@ -1,3 +1,4 @@
+import {resumeLinks,goalOf,socketOf,portTag,takeLine,patch} from './links.js'
 import {nodes,areas,letters,rows,ports,totalPorts,dock} from './layout.js'
 import {v,clamp,cam,renderer} from './render.js'
 import {colors,accents,mint,yellow,grabPos,portPos} from './art.js'
@@ -38,15 +39,19 @@ $('coin').innerHTML=icon('bolt')
 let raw
 try{raw=JSON.parse(localStorage.getItem(key)||localStorage.getItem('fiber.city.v1')||'null')}catch{}
 const s=restore(raw),net=network(s,paid),{count,stats,units,free,enabled}=net
+resumeLinks(s,raw)
+s.lift=0
+let liftTo=0,focus=null
 let draw=scenery(engine,s,net)
 let worker,threaded=false,busy=false,workerName='',presented=0
 const sent=new Int16Array(nodes.length).fill(-1)
 let target=nodes[s.target]
-if(!free(target))target=net.nearest(target.origin)||target
+if(s.dual&&s.job)target=goalOf(s.job)
+else if(!free(target))target=net.nearest(target.origin)||target
 s.target=target.id
 const home=n=>dock(n,innerWidth/innerHeight),player=home(target)
 let W,H,clock=0,modalName='',path=null,point=null,drag=null,look=null,stick=null,joy=[0,0],keys={},dirty=true,moving=false,still=0
-let working=s.resume&&s.assist&&free(target),held=false,carry=0,transition=0,changed=false,lastSave=0,bursts=[],bonus=0
+let working=!s.dual&&s.resume&&s.assist&&free(target),held=false,carry=0,transition=0,changed=false,lastSave=0,bursts=[],bonus=0
 let lastUI=-1,lastSound=-1,selected=target,navWork=false,blocked=false,walked=false
 let notice,ctx,saveFail=false,velocity=0
 function tell(msg,color=mint,time=1950){
@@ -67,7 +72,7 @@ function sound(kind){
 }
 addEventListener('pointerdown',warm,{passive:true})
 function camera(){
-  cam.position.set(player.x,1.535+(s.ride?.055:0),player.z)
+  cam.position.set(player.x,1.535+(s.ride?.055:0)+s.lift,player.z)
   cam.rotation.set(player.pitch,player.yaw,0,'YXZ')
   cam.updateMatrixWorld();dirty=true
 }
@@ -107,8 +112,8 @@ function paid({n,add,source,slot,done}){
       bursts.push({p:portPos(n,slot),time:clock,add:bonus,c:colors[Math.floor(slot/20)]});bonus=0
     }
     if(done){
-      working=false;drag=null;held=false
-      if(s.travel&&s.assist&&!blocked&&!path)transition=clock+1.15
+      working=false;if(!s.dual)drag=null;held=false
+      if(!s.dual&&s.travel&&s.assist&&!blocked&&!path)transition=clock+1.15
       sound('finish')
       if(!modalName)tell(n.name+' 全部接通 · '+stats.complete+' 台已完成')
     }
@@ -117,10 +122,12 @@ function paid({n,add,source,slot,done}){
   if(done)save()
 }
 function choose(n){
+  focus=null
   s.target=n.id;target=n;transition=0;path=null;working=false;blocked=false
   carry=0;bonus=0;drag=null;held=false;bursts=[];changed=true;dirty=true
 }
 function feed(at=0,byHand=false){
+  if(s.dual)return
   if(!free(target)||!front(target)||path)return
   if(byHand){
     net.connect(target,20+s.levels[0]*5,-1,at)
@@ -131,6 +138,7 @@ function feed(at=0,byHand=false){
   hud()
 }
 function startNav(n,action=true){
+  if(s.dual){liftTo=0;action=false;if(s.job)n=goalOf(s.job)}
   if(!n)return show('goals')
   choose(n);point=home(n);path=route(player,point);navWork=action
   look=null;hud()
@@ -144,6 +152,7 @@ function next(){
   else show('goals')
 }
 function action(){
+  if(s.dual)return fieldAction()
   if(path){cancelNav();return}
   const n=nearby()
   if(n&&free(n)){
@@ -153,6 +162,7 @@ function action(){
   else next()
 }
 function auto(){
+  if(s.dual){if(path)cancelNav();else if(s.job||!front(target))returnToJob();else lift();return}
   if(path){cancelNav();return}
   if(!free(target)){next();return}
   if(front(target)){
@@ -166,6 +176,7 @@ function move(dt){
   const moveX=joy[0]+(+!!keys.KeyD)-(+!!keys.KeyA),moveZ=joy[1]+(+!!keys.KeyS)-(+!!keys.KeyW)
   const speed=dt*value(s,1)*(s.ride?1.8:1)
   if(moveX||moveZ){
+    focus=null
     if(path||transition)cancelNav()
     let sc=speed/Math.max(1,Math.hypot(moveX,moveZ))
     let xx=(moveX*Math.cos(player.yaw)+moveZ*Math.sin(player.yaw))*sc,zz=(moveZ*Math.cos(player.yaw)-moveX*Math.sin(player.yaw))*sc
@@ -177,7 +188,7 @@ function move(dt){
     walked=true;camera()
     const n=nearby()
     if(!n){working=false;blocked=false}
-    if(n&&free(n)&&n!==target)choose(n)
+    if(n&&(!s.dual||!s.job)&&(free(n)||s.dual)&&n!==target)choose(n)
   }else if(walked){
     walked=false
     if(s.assist&&!blocked&&front(target)&&free(target))feed()
@@ -200,15 +211,26 @@ function move(dt){
     }
     camera()
   }
+  if(focus&&!path){
+    const delta=focus.yaw-player.yaw,a=Math.atan2(Math.sin(delta),Math.cos(delta)),b=focus.pitch-player.pitch
+    const k=1-Math.exp(-18*dt)
+    player.yaw+=a*k;player.pitch+=b*k
+    if(Math.abs(a)+Math.abs(b)<.001){Object.assign(player,focus);focus=null}
+    camera()
+  }
   velocity=Math.hypot(player.x-x0,player.z-z0)/dt
 }
 function update(dt){
   clock+=dt
   if(!modalName){
     if(transition&&clock>=transition){transition=0;if(stats.total<totalPorts)next()}
-    move(dt)
+    if(s.lift!==liftTo){
+      s.lift+=clamp(liftTo-s.lift,-dt*2.95,dt*2.95)
+      if(Math.abs(s.lift-liftTo)<.001)s.lift=liftTo
+      camera()
+    }else if(s.lift===0)move(dt)
   }
-  if((working||held)&&!path&&free(target)&&front(target)){
+  if(!s.dual&&(working||held)&&!path&&free(target)&&front(target)){
     carry+=value(s,0)*dt*(held?2.5:1)
     if(carry>=1){
       const k=Math.floor(carry);carry-=k
@@ -218,8 +240,158 @@ function update(dt){
   net.tick(dt)
   if(changed&&clock-lastSave>1.3)save()
 }
+function switchWork(){
+  if(path)cancelNav()
+  if(s.job&&s.dual){
+    s.dual=false
+    tell('已保留双端进度，切回后可继续')
+  }else s.dual=!s.dual
+  working=false;held=false;transition=0;blocked=true
+  resetInput();focus=null;liftTo=s.lift=0
+  if(s.job&&s.dual)choose(goalOf(s.job))
+  camera();save();hud()
+}
+function align(n){
+  choose(n);Object.assign(player,home(n));camera()
+}
+function take(color){
+  if(!s.dual||s.job||path)return
+  const n=nearby()
+  if(!n){startNav(target,false);return}
+  if(n!==target)choose(n)
+  if(liftTo>0&&s.lift<2.33)return tell('升降台正在上升',yellow)
+  const high=s.lift>2.33
+  if(s.lift>0&&!high)return
+  takeLine(s,net,n,color,high)
+  blocked=true;working=false;transition=0;liftTo=0;dirty=true
+  sound('grip');save();hud()
+}
+function returnToJob(){
+  const n=s.job?goalOf(s.job):target
+  if(!front(n)||dist(player,home(n))>.4)startNav(n,false)
+  else{align(n);hud()}
+}
+function attemptPort(x,y){
+  const j=s.job
+  if(!j||!s.dual||path||s.lift>0)return
+  const n=goalOf(j),slot=socketOf(j)
+  if(!front(n)){returnToJob();return}
+  const spot=jobSpot(),r=touchRange()
+  if(!spot||spot.x<0||spot.x>W||spot.y<0||spot.y>H){
+    returnToJob();return
+  }
+  if(Math.hypot(x-spot.x,y-spot.y)>r){
+    const p=ray(x,y,W,H,n)
+    if(p?.panel){sound('wrong');tell('请对准亮圈里的 '+portTag(n,slot),yellow)}
+    else if(j.stage===2)tell('点亮圈拾起线头',yellow)
+    return
+  }
+  if(j.stage===2){
+    j.stage=3;dirty=true
+    const view=home(n)
+    focus={yaw:view.yaw,pitch:view.pitch}
+    camera();sound('grip');save();hud();return
+  }
+  focus=null
+  const result=patch(s,net,n,slot)
+  if(!result)return
+  dirty=true;transition=0;blocked=true;working=false;held=false
+  if(result.first){
+    choose(nodes[j.b]);blocked=true;sound('plug')
+    tell('第一端已锁定 · 顺着彩线找另一端',colors[j.color])
+  }else{
+    sound('finish')
+    tell('双端接通！　+'+result.earned+' 金币 · 第 '+s.links+' 根',yellow,2600)
+    bursts.push({p:portPos(n,slot),time:clock,add:result.fee,c:colors[j.color]})
+  }
+  camera();save();hud()
+}
+function jobPoint(){
+  const j=s.job
+  if(!j)return null
+  const n=goalOf(j)
+  if(j.stage===2)return v(n.origin.x-1.16,.44,n.z+1.22)
+  const p=portPos(n,socketOf(j));p.z=n.z+.08
+  return p
+}
+function jobSpot(){const point=jobPoint();return point&&proj(point)}
+function touchRange(){
+  return Math.max(23,Math.min(38,H*.042))
+}
+function lift(){
+  if(path||s.job||!s.dual)return
+  const n=nearby()
+  if(!n){returnToJob();return}
+  if(liftTo>0||s.lift>0){liftTo=0;return}
+  s.ride=false;align(n);liftTo=2.52;hud()
+}
+function fieldAction(){
+  if(path){cancelNav();return}
+  if(!s.job){take((s.links*3+3)%10);return}
+  const n=goalOf(s.job)
+  if(!front(n)||s.lift>0){returnToJob();return}
+  const spot=jobSpot()
+  if(!spot||Math.hypot(spot.x-W/2,spot.y-H/2)>touchRange()){
+    const a=jobPoint().sub(cam.position)
+    focus={yaw:Math.atan2(-a.x,-a.z),pitch:Math.atan2(a.y,Math.hypot(a.x,a.z))}
+    tell(s.job.stage===2?'已瞄准 · 再按一次拾取':'已瞄准 · 再按一次插入',yellow,990)
+    return
+  }
+  attemptPort(W/2,H/2)
+}
+function fieldHUD(){
+  const j=s.job,near=front(target),ready=near&&!path
+  const expected=j&&portTag(goalOf(j),socketOf(j))
+  let text
+  if(path)text=directions()
+  else if(liftTo&&s.lift<2.5)text='升降台上行 · '+s.lift.toFixed(1)+' 米'
+  else if(!liftTo&&s.lift>0)text='升降台下降中'
+  else if(s.lift>0)text='点选悬挂线头 · 高空作业 +70'
+  else if(!j)text=near?'从地上拾一根线，接好两端':'返回机柜旁的线堆'
+  else if(j.stage===2)text=ready?'捡起同色线头 · '+target.name:'顺线去 '+target.name+' · 点导航可带路'
+  else text=ready?'点亮圈插入 '+expected:'带线前往 '+expected
+  html('guide',icon(j?'plug':'grab')+text)
+  label('taskstate',j?(j.stage===1?'第一端':j.stage===2?'找另一端':'第二端')+'　'+expected:'双端接线　'+s.links+' 根')
+  $('taskstate').style.setProperty('--wire',j?colors[j.color]:mint)
+  $('auto').hidden=!!path
+  html('auto',icon('auto')+(j||!ready?'导航':liftTo?'下降':'升降台'))
+  html('grab',icon(path?'pause':j?'plug':'grab')+(path?'停止导航':!ready?'去机柜':!j?liftTo?'取高线':'捡线':j.stage===2?'对准拾取':'对准插入'))
+  $('grab').classList.toggle('active',!!j)
+  $('ret').hidden=!j||!!path||!!drag
+  $('car').hidden=s.lift>0||liftTo>0
+}
+function tagAt(p,title,col,above=true){
+  const size=H<530||W<510?12:15
+  g.save();g.font='bold '+size+'px system-ui'
+  const w=Math.ceil(g.measureText(title).width+22),h=size+14
+  const x=clamp(p.x,w/2+6,W-w/2-6),y=clamp(p.y+(above?-1:1)*(30+h/2),h/2+4,H-h/2-4)
+  g.fillStyle='#071828f5';g.strokeStyle=col;g.lineWidth=1.5;g.beginPath()
+  g.roundRect(x-w/2,y-h/2,w,h,8);g.fill();g.stroke()
+  g.textAlign='center';g.textBaseline='middle';g.fillStyle=col;g.fillText(title,x,y)
+  g.restore()
+}
+function fieldFX(){
+  const j=s.job
+  if(!front(target)||s.lift>0&&s.lift<2.43)return
+  if(!j){
+    if(!s.help)return
+    const p=proj(s.lift>0?v(target.origin.x-.26,3.97,target.z+1.15):v(target.origin.x-1.10,.30,target.z+1.06))
+    if(p){aim(p,yellow,18+3*Math.sin(5*clock));tagAt(p,s.lift?'取一根高线':'点这里捡线',yellow)}
+    return
+  }
+  const p=jobSpot(),col=colors[j.color]
+  if(!p||p.x<0||p.x>W||p.y<0||p.y>H)return
+  const r=touchRange()
+  g.save();g.strokeStyle='#04121f';g.lineWidth=6;g.beginPath();g.arc(p.x,p.y,r*.65,0,7);g.stroke()
+  g.shadowBlur=10;g.shadowColor=col;ring(p,r*.65,col)
+  aim(p,col,r*.8+2*Math.sin(clock*4));dot(p,3.2,'white');g.restore()
+  const id=socketOf(j)
+  const title=j.stage===2?'拾起另一端':String(id+1)+' 号 · '+(Math.floor(id/20)+1)+' 排 '+(id%20+1)+' 列'
+  tagAt(p,title,col,p.y>H*.35||p.y>H-145)
+}
+
 function hit(n,x,y){
-  if(!n||!free(n))return null
+  if(!n||(!s.dual&&!free(n)))return null
   const point=ray(x,y,W,H,n)
   if(point?.panel||point?.spool)return point
   const a=proj(grabPos(n))
@@ -230,7 +402,7 @@ function pull(x,y){
   if(!drag)return
   const r=ray(x,y,W,H,drag.n,.4)
   drag.over=ray(x,y,W,H,drag.n)
-  drag.row=drag.over?.row??drag.row
+  if(!drag.field)drag.row=drag.over?.row??drag.row
   if(r)drag.tip=r.p
   else drag.tip=v(2*x/W-1,1-2*y/H,.95).unproject(cam)
   dirty=true
@@ -240,6 +412,35 @@ cv.onpointerdown=e=>{
   let x=e.clientX,y=e.clientY,id=e.pointerId
   cv.setPointerCapture(id)
   if(path)cancelNav()
+  focus=null
+  if(s.dual){
+    const n=nearby(),p=hit(n,x,y)
+    const floor=n&&proj(v(n.origin.x-1.10,.30,n.z+1.06))
+    const onPile=floor&&x>floor.x-55&&x<floor.x+55&&y>=floor.y-60&&y<floor.y+22
+    if(!s.job&&(p?.spool||s.lift>2.43||onPile)){
+      const pos=n&&proj(v(n.origin.x-.26,3.97,n.z+1.15))
+      if(!s.lift||pos&&Math.abs(pos.x-x)<H*.39&&Math.abs(pos.y-y)<H*.29){
+        let color=(Math.floor(x/18)+Math.floor(y/15))%10
+        if(s.lift>2.43){
+          let best=Infinity
+          for(let i=0;i<23;i++){
+            const p=proj(v(n.origin.x-1.25+i*.09,3.893+.15*Math.sin(i*2.2),n.z+1.163))
+            const d=p?Math.hypot(p.x-x,p.y-y):Infinity
+            if(d<best){best=d;color=(i*7)%10}
+          }
+        }
+        take(color)
+        if(s.job&&s.lift===0)drag={n,x,y,id,row:s.job.color,field:true}
+        return
+      }
+    }
+    const spot=jobSpot()
+    if(s.job&&front(target)&&spot&&Math.hypot(spot.x-x,spot.y-y)<=touchRange()){
+      attemptPort(x,y);return
+    }
+    look={x,y,sx:x,sy:y,id,fieldTap:true}
+    return
+  }
   const n=nearby(),p=hit(n,x,y)
   if(p?.spool){
     if(n!==target)choose(n)
@@ -249,7 +450,8 @@ cv.onpointerdown=e=>{
 cv.onpointermove=e=>{
   let x=e.clientX,y=e.clientY
   if(look?.id===e.pointerId){
-    if(look.n&&Math.hypot(look.sx-x,look.sy-y)<7)return
+    if((look.n||look.fieldTap)&&Math.hypot(look.sx-x,look.sy-y)<7)return
+    look.fieldTap=false
     look.n=null
     const speed=s.sense*2.66/Math.max(490,Math.min(W,H*1.35))
     player.yaw-=(x-look.x)*speed;player.pitch=clamp(player.pitch-(y-look.y)*speed,-1.27,1.27)
@@ -262,11 +464,16 @@ function up(e){
   if(drag?.id===e.pointerId){
     pull(e.clientX,e.clientY)
     const d=drag;drag=null;dirty=true
+    if(d.field){
+      if(ok&&Math.hypot(e.clientX-d.x,e.clientY-d.y)>18)attemptPort(e.clientX,e.clientY)
+      hud();return
+    }
     if(ok&&(d.over?.panel||Math.hypot(e.clientX-d.x,e.clientY-d.y)<19))feed(d.over?.panel?d.over.slot:0,true)
     else if(ok)tell('拖到右侧接口区松开，即可接入一束线',yellow)
     hud()
   }
   if(look?.id===e.pointerId){
+    if(ok&&look.fieldTap&&s.job)attemptPort(e.clientX,e.clientY)
     if(ok&&look.n&&free(look.n)){
       if(look.n!==target)choose(look.n)
       feed(look.slot,true)
@@ -299,16 +506,17 @@ onkeydown=e=>{
   }
   if(modalName)return
   keys[e.code]=true
+  if(e.code==='KeyQ')switchWork()
   if(e.code==='KeyM')show('map')
   if(e.code==='KeyU')show('lab')
   if(e.code==='KeyR')auto()
-  if(e.code==='KeyE'&&!drag){action();held=free(target)&&front(target)&&!path}
+  if(e.code==='KeyE'&&!drag){action();held=!s.dual&&free(target)&&front(target)&&!path}
 }
 onkeyup=e=>{keys[e.code]=false;if(e.code==='KeyE')held=false}
 $('grab').onpointerdown=e=>{
   if(e.button!==0)return
   e.currentTarget.setPointerCapture(e.pointerId)
-  action();held=free(target)&&front(target)&&!path;hud()
+  action();held=!s.dual&&free(target)&&front(target)&&!path;hud()
 }
 $('grab').onpointerup=$('grab').onpointercancel=$('grab').onlostpointercapture=()=>{held=false;hud()}
 $('grab').onclick=e=>{if(e.detail===0)action()}
@@ -378,10 +586,16 @@ function hud(){
     $('watch'+u.i).hidden=!s.levels[u.i+2]
     html('watch'+u.i,icon(u.i?'fleet':'drone')+machineName(u.i)+' '+status(u))
   }
+  $('car').hidden=false
+  $('taskstate').hidden=!s.dual
+  document.body.classList.toggle('dual',!!s.dual)
+  html('mode',icon(s.dual?'bolt':'plug')+(s.dual?'快速接线':'双端接线')+(s.job&&!s.dual?' · 继续':''))
+  if(s.dual)fieldHUD()
   $('metrics').hidden=!s.metrics
   if(modalName)liveMenu()
 }
-$('auto').onclick=()=>{if(!free(target)&&!path)show('map');else auto()}
+$('mode').onclick=switchWork
+$('auto').onclick=()=>{if(!s.dual&&!free(target)&&!path)show('map');else auto()}
 for(let i of [0,1]){
   const btn=document.createElement('button');btn.id='watch'+i;btn.hidden=true;btn.onclick=()=>show('fleet');$('assist').appendChild(btn)
 }
@@ -400,7 +614,8 @@ function dot(p,r,color){g.beginPath();g.arc(p.x,p.y,r,0,Math.PI*2);g.fillStyle=c
 function effects(){
   g.clearRect(0,0,W,H)
   if(path)return
-  if(free(target)&&front(target)){
+  if(s.dual)fieldFX()
+  else if(free(target)&&front(target)){
     const x=proj(grabPos(target)),i=firstFree(s.sockets[target.id]),p=proj(portPos(target,i))
     const crew=units.filter(u=>enabled(u.i)&&u.goal===target&&!u.road.length)
     for(let u of crew){
@@ -465,13 +680,14 @@ function paintFrame(){
   const machines=units.map(u=>({i:u.i,x:u.x,z:u.z,slot:u.slot,goal:u.goal?.id,routing:u.road.length>0}))
   busy=true
   worker.postMessage({
-    player,eye:cam.position.y,clock,moving,path,changed,units:machines,ride:s.ride,
+    player,camera:cam.position.toArray(),clock,moving,path,changed,units:machines,ride:s.ride,
+    dual:s.dual,job:s.dual?s.job:null,lift:s.lift,runs:s.runs,links:s.links,
     w:cv.width,h:cv.height,aspect:cam.aspect,fov:cam.fov,levels:s.levels,active:s.active,
     drag:drag?.tip?{id:drag.n.id,tip:drag.tip.toArray(),row:drag.row}:null
   })
 }
 async function enableCPU(){
-  const res=await fetch('fiber-4.wasm')
+  const res=await fetch('fiber-5.wasm')
   if(!res.ok)return
   const binary=await res.arrayBuffer()
   async function local(){
@@ -485,7 +701,7 @@ async function enableCPU(){
   }
   if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return local()
   try{
-    worker=new Worker('draw-4.js')
+    worker=new Worker('draw-5.js')
     const screen=cv.getContext('2d')
     worker.onerror=()=>local()
     worker.onmessage=({data})=>{
@@ -611,10 +827,10 @@ function goalMenu(){
   return '<div id="overview" class="sub"></div><div class="stats" id="totals"></div><div id="tasks"></div><footer>每条通道有 24 台机柜，每 6 排形成一个区。全部接通后可以继续在机房里参观。</footer>'
 }
 function settings(){
-  return '<p>从地上的线堆或黄色接头拖到右边，松手接一束。也可以轻点接口，或长按「拾取线束」加速。金币用于升级工具、移速和自动化。</p><p>左摇杆或 WASD 移动，划动空处转向。E 接线，R 连续接线或导航，M 地图，U 升级，Esc 关闭。</p><div class="row">'+
+  return '<p>双端接线时，点线堆取线，再点亮圈插入第一端。沿彩线走或点导航，到站捡起线头，插好第二端。用升降台可取高线。快速接线时可拖拽一束或长按加速，连续接线和自动换柜只作用于快速接线。两种玩法共享金币和机组。</p><p>左摇杆或 WASD 移动，划动空处转向。Q 切换玩法，E 对准接线，R 导航或自动，M 地图，U 升级，Esc 关闭。</p><div class="row">'+
     [['assist','连续接线'],['travel','自动换柜'],['help','拉线引导'],['sound','音效']].map(([k,t])=>btn(k,0,t+' '+(s[k]?'开':'关'),s[k])).join('')+
     btn('metrics',0,'显示帧率 '+(s.metrics?'开':'关'),s.metrics)+btn('sense',0,'转向 '+s.sense+'×')+btn('screen',0,'切换全屏')+(!soft?btn('cpu',0,'兼容模式'):forceCPU?btn('gpu',0,'恢复硬件加速'):'')+
-    '</div><footer>光纤之城 4.0 · '+(workerName||engine.name)+' · '+cv.width+'×'+cv.height+' · '+(saveFail?'本地存储不可用':'本机自动存档')+'<br>只在游戏可见时结算。用同一浏览器继续，清除网站数据会丢失进度。</footer>'
+    '</div><footer>光纤之城 5.0 · '+(workerName||engine.name)+' · '+cv.width+'×'+cv.height+' · '+(saveFail?'本地存储不可用':'本机自动存档')+'<br>只在游戏可见时结算。用同一浏览器继续，清除网站数据会丢失进度。</footer>'
 }
 function liveMenu(){
   label('bank','金币 '+money(s.credits)+'　·　当前 +'+speedNow()+' / 秒')
@@ -627,7 +843,7 @@ function liveMenu(){
     $('pace'+u.i).value=u.goal?count[u.goal.id]:stats.total===totalPorts?200:0
   }
   if(modalName==='goals'){
-    label('totals','亲自接线 '+money(s.manual)+' 口　·　机组接线 '+money(s.made[0]+s.made[1])+' 口')
+    label('totals','双端完成 '+s.links+' 根 · 高空 '+s.highLinks+' 根　·　亲自接线 '+money(s.manual)+' 口　·　机组接线 '+money(s.made[0]+s.made[1])+' 口')
     const tasks=[['第一束线',s.pulls,1],['整柜点亮',stats.complete,1],['协同作业',s.levels.slice(2).filter(Boolean).length,2],
       ...areas.map((a,b)=>[a+'机房',nodes.filter(n=>n.bay===b&&!free(n)).length,96]),['全网恢复',stats.complete,384]]
     html('tasks',tasks.map(([title,n,max])=>row(title,'<progress value="'+n+'" max="'+max+'"></progress>',n>=max?'<b>已完成</b>':n+' / '+max)).join(''))
@@ -644,11 +860,17 @@ $('box').onclick=async e=>{
   const k=b.dataset.key,i=Number(b.dataset.val),scroll=$('box').scrollTop
   if(k==='lab'||k==='fleet'){show(k);return}
   if(k==='nearest'){selected=net.nearest(player)||target;liveMenu();return}
+  if((k==='travelTo'||k==='watch'||k==='jump')&&s.dual&&s.job){
+    const n=goalOf(s.job)
+    if((k==='watch'?units[i].goal:selected)!==n){
+      tell('手里有线，先去 '+n.name+'。切到快速接线可保留任务并自由移动',yellow,3200);return
+    }
+  }
   if(k==='travelTo'){close();startNav(selected,free(selected));return}
   if(k==='jump'||k==='watch'){
     const n=k==='watch'?units[i].goal:selected
     if(!n){tell('当前没有作业目标',yellow);return}
-    choose(n);Object.assign(player,home(n));camera()
+    liftTo=s.lift=0;choose(n);Object.assign(player,home(n));camera()
     if(k==='jump'&&s.assist&&free(n))feed()
     else blocked=true
     save();close();return
@@ -668,7 +890,7 @@ $('box').onclick=async e=>{
     if(!free(target)){tell('本柜已接满，机组会自动寻找空口',yellow);return}
     s.active[i]=true;net.assign(units[i],target);tell(machineName(i)+' 正在前往 '+target.name)
   }
-  if(k==='assist'){s.assist=!s.assist;working=!!(s.assist&&front(target)&&free(target)&&!path);blocked=false;transition=0}
+  if(k==='assist'){s.assist=!s.assist;working=!!(!s.dual&&s.assist&&front(target)&&free(target)&&!path);blocked=false;transition=0}
   if(k==='travel'){s.travel=!s.travel;if(!s.travel)transition=0}
   if(k==='help')s.help=!s.help
   if(k==='metrics')s.metrics=!s.metrics

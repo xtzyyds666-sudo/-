@@ -1,6 +1,7 @@
 // DOM-free regression suite for camera picking, model generation and the real CPU rasterizer.
 // Use deterministic texture colors. Visual texture/lighting checks run in the browser.
 import assert from 'node:assert/strict'
+import {resumeLinks,takeLine,patch,goalOf,socketOf} from './links.js'
 import {nodes,dock} from './layout.js'
 import {restore,network} from './simulation.js'
 import {route} from './route.js'
@@ -18,7 +19,7 @@ const {scenery,ray}=await import('./world.js')
 const {portPos,grabPos}=await import('./art.js')
 for(const useWasm of [false,true]){
   const canvas=document.createElement('canvas'),engine=renderer(canvas,true)
-  if(useWasm)await engine.accelerate((await import('node:fs')).readFileSync('dist/fiber-4.wasm'))
+  if(useWasm)await engine.accelerate((await import('node:fs')).readFileSync('dist/fiber-5.wasm'))
   console.log('Testing',engine.name)
   const s=restore(),net=network(s),draw=scenery(engine,s,net)
   function view(player){
@@ -82,5 +83,19 @@ for(const useWasm of [false,true]){
   }
   console.log('PASS both work leads, finished rack, cockpit, turns, navigation and far corner')
 
+  s.ride=false;resumeLinks(s,null);s.dual=true
+  view(p);s.lift=2.52;cam.position.y+=s.lift;cam.updateMatrixWorld()
+  draw(p,null,1.6,false)
+  s.lift=0;view(p)
+  const j=takeLine(s,net,target,4,true)
+  draw(p,null,2,false)
+  patch(s,net,goalOf(j),socketOf(j))
+  const other=dock(goalOf(j),cam.aspect)
+  view(other);draw(other,null,2.4,false)
+  j.stage=3;draw(other,null,3,false)
+  patch(s,net,goalOf(j),socketOf(j))
+  draw(other,null,3.2,false)
+  assert.equal(s.runs.length,1)
+  console.log('PASS hanging bay, cockpit probe, trace and completed route')
   assert.equal(engine.name,useWasm?'Wasm 3D':'兼容 3D')
 }
