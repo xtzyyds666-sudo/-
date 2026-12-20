@@ -38,15 +38,17 @@ $('coin').innerHTML=icon('bolt')
 let raw
 try{raw=JSON.parse(localStorage.getItem(key)||localStorage.getItem('fiber.city.v1')||'null')}catch{}
 const s=restore(raw),net=network(s,paid),{count,stats,units,free,enabled}=net
-const draw=scenery(engine,soft,s,net)
+let draw=scenery(engine,s,net)
+let worker,threaded=false,busy=false,workerName='',presented=0
+const sent=new Int16Array(nodes.length).fill(-1)
 let target=nodes[s.target]
 if(!free(target))target=net.nearest(target.origin)||target
 s.target=target.id
 const home=n=>dock(n,innerWidth/innerHeight),player=home(target)
 let W,H,clock=0,modalName='',path=null,point=null,drag=null,look=null,stick=null,joy=[0,0],keys={},dirty=true,moving=false,still=0
 let working=s.resume&&s.assist&&free(target),held=false,carry=0,transition=0,changed=false,lastSave=0,bursts=[],bonus=0
-let lastUI=-1,lastDraw=-1,lastFx=-1,lastSound=-1,selected=target,navWork=false,blocked=false,walked=false
-let notice,ctx,saveFail=false
+let lastUI=-1,lastSound=-1,selected=target,navWork=false,blocked=false,walked=false
+let notice,ctx,saveFail=false,velocity=0
 function tell(msg,color=mint,time=1950){
   clearTimeout(notice);$('notice').hidden=false;$('notice').textContent=msg;$('notice').style.color=color
   notice=setTimeout(()=>$('notice').hidden=true,time)
@@ -72,12 +74,12 @@ function camera(){
 function resize(){
   const docked=!path&&dist(player,home(target))<.97
   W=innerWidth;H=innerHeight
-  cam.aspect=W/H;cam.fov=Math.max(H<490?63:60,Math.atan((cam.aspect<1.36?.735:.780)/cam.aspect)*360/Math.PI)
+  cam.aspect=W/H;cam.fov=Math.max(cam.aspect>1.36?70:64,Math.atan(.713/cam.aspect)*360/Math.PI)
   cam.updateProjectionMatrix()
-  const d=Math.min(devicePixelRatio||1,2)
-  const r=Math.min(d,s.quality?(soft?1.4:1.85):1,Math.sqrt((s.quality?(soft?1280000:2500000):660000)/W/H))
-  engine.size(Math.round(W*r),Math.round(H*r))
-  fx.width=W*d;fx.height=H*d;g.setTransform(d,0,0,d,0,0)
+  // Native device pixels for the whole frame. Movement never reallocates the buffers.
+  const d=devicePixelRatio||1,w=Math.round(W*d),h=Math.round(H*d)
+  if(threaded){cv.width=w;cv.height=h}else engine.size(w,h)
+  fx.width=w;fx.height=h;g.setTransform(w/W,0,0,h/H,0,0)
   if(docked)Object.assign(player,home(target))
   if(path){point=home(target);path=route(player,point)}
   camera()
@@ -160,6 +162,7 @@ function auto(){
   }else startNav(target)
 }
 function move(dt){
+  const x0=player.x,z0=player.z
   const moveX=joy[0]+(+!!keys.KeyD)-(+!!keys.KeyA),moveZ=joy[1]+(+!!keys.KeyS)-(+!!keys.KeyW)
   const speed=dt*value(s,1)*(s.ride?1.8:1)
   if(moveX||moveZ){
@@ -181,9 +184,11 @@ function move(dt){
   }
   if(keys.ArrowLeft||keys.ArrowRight){player.yaw+=dt*(keys.ArrowLeft?1.8:-1.8);camera()}
   if(path){
-    const ox=player.x,oz=player.z
     const arrive=advance(player,path,speed),d=dist(player,point)
-    let to=d<2.86||arrive?point.yaw:Math.atan2(ox-player.x,oz-player.z)
+    // Look just beyond the next bend, then turn towards the panel before docking.
+    const ahead={x:player.x,z:player.z}
+    advance(ahead,path.slice(),Math.min(3.5,1.54+speed/dt*.082))
+    const to=d<2.86||arrive?point.yaw:Math.atan2(player.x-ahead.x,player.z-ahead.z)
     const k=1-Math.exp(-dt*7.7),angle=to-player.yaw
     player.yaw+=Math.atan2(Math.sin(angle),Math.cos(angle))*k
     player.pitch+=(point.pitch-player.pitch)*k
@@ -195,6 +200,7 @@ function move(dt){
     }
     camera()
   }
+  velocity=Math.hypot(player.x-x0,player.z-z0)/dt
 }
 function update(dt){
   clock+=dt
@@ -320,6 +326,19 @@ const percent=()=>stats.total===totalPorts?'100':(stats.total/totalPorts*100).to
 function speedNow(){
   return (held?value(s,0)*2.5:working?value(s,0):0)+units.reduce((a,u)=>a+(enabled(u.i)&&u.goal&&free(u.goal)&&!u.road.length?value(s,2+u.i):0),0)
 }
+function directions(){
+  let meters=0,a=player,turn=''
+  for(const point of path){
+    const d=dist(a,point)
+    if(!turn&&d>.26){
+      const angle=Math.atan2(a.x-point.x,a.z-point.z)-player.yaw
+      const delta=Math.atan2(Math.sin(angle),Math.cos(angle))
+      turn=Math.abs(delta)>2.6?'掉头':delta>.48?'向左转':delta<-.48?'向右转':'直行'
+    }
+    meters+=d;a=point
+  }
+  return (turn||'抵达')+' · '+target.name+'　'+Math.ceil(meters)+' 米'
+}
 function hud(){
   const amount=count[target.id],near=front(target),empty=stats.total===totalPorts
   label('tag',target.name);label('place',areas[target.bay]+'  '+amount+' / 200')
@@ -333,14 +352,15 @@ function hud(){
   $('lab').dataset.dot=+upgrades.some((_,i)=>s.credits>=price(s,i))
   $('fleet').classList.toggle('running',units.some(u=>enabled(u.i)))
   $('carview').hidden=!s.ride
-  label('carview','FC–07   /   '+(path?'AUTO':'DRIVE'))
+  document.body.classList.toggle('riding',!!s.ride)
+  label('carview',(path?'AUTO':'FC–07')+'　'+Math.round(velocity*3.6)+' km/h')
   html('car',icon('car')+(s.ride?'下车':'骑车'))
   $('auto').hidden=empty||!!path
   html('auto',!free(target)?icon('map')+'地图':!near?icon('auto')+'导航':working?icon('pause')+'暂停':icon('auto')+'自动')
   html('grab',path?icon('pause')+'停止导航':empty?icon('ok')+'已通关':!free(target)?icon('auto')+'下一柜':!near?icon('auto')+'去接线':working?icon('bolt')+(held?'加速中':'按住加速'):icon('grab')+'拾取线束')
   $('grab').classList.toggle('active',working||held)
   let msg=icon('grab')+'拖动线堆或黄色线头，接入右侧'
-  if(path)msg=icon('auto')+'前往 '+target.name+' · '+Math.ceil(dist(player,point))+' 米'
+  if(path)msg=icon('auto')+directions()
   else if(empty)msg=icon('ok')+'全网恢复 · 76,800 口已接通'
   else if(!free(target))msg=icon('ok')+target.name+' 接通'+(transition?' · 即将前往下一柜':' · 可前往下一柜')
   else if(drag)msg=icon('plug')+(drag.over?.panel?'松手接入第 '+(drag.over.row+1)+' 排':'拖到任意一排松开')
@@ -358,6 +378,7 @@ function hud(){
     $('watch'+u.i).hidden=!s.levels[u.i+2]
     html('watch'+u.i,icon(u.i?'fleet':'drone')+machineName(u.i)+' '+status(u))
   }
+  $('metrics').hidden=!s.metrics
   if(modalName)liveMenu()
 }
 $('auto').onclick=()=>{if(!free(target)&&!path)show('map');else auto()}
@@ -378,20 +399,7 @@ function aim(p,color,r,k=0){
 function dot(p,r,color){g.beginPath();g.arc(p.x,p.y,r,0,Math.PI*2);g.fillStyle=color;g.fill()}
 function effects(){
   g.clearRect(0,0,W,H)
-  if(path){
-    let a=player
-    for(let end of path){
-      const d=dist(a,end)
-      for(let j=(clock*1.7)%.56;j<Math.min(d,14);j+=.56){
-        let p=v(a.x,.071,a.z).lerp(v(end.x,.071,end.z),j/d),q=proj(p)
-        if(q&&dist(player,p)<13){
-          g.save();g.shadowColor=mint;g.shadowBlur=9;dot(q,clamp(21/dist(player,p),2,10),mint);g.restore()
-        }
-      }
-      a=end
-    }
-    return
-  }
+  if(path)return
   if(free(target)&&front(target)){
     const x=proj(grabPos(target)),i=firstFree(s.sockets[target.id]),p=proj(portPos(target,i))
     const crew=units.filter(u=>enabled(u.i)&&u.goal===target&&!u.road.length)
@@ -444,7 +452,70 @@ function effects(){
     g.strokeText(msg,p.x,p.y-14-46*t);g.fillText(msg,p.x,p.y-14-46*t);g.restore()
   }
 }
-let last=performance.now()
+// At most one frame can be in flight. On slow devices the next submission always
+// uses the latest camera pose, without blocking the joystick or accumulating a queue.
+function paintFrame(){
+  if(!threaded){draw(player,drag,clock,moving,path);return}
+  const changed=[]
+  for(let id=0;id<count.length;id++){
+    if(sent[id]===count[id])continue
+    sent[id]=count[id]
+    if(count[id])changed.push([id,count[id],s.sockets[id]])
+  }
+  const machines=units.map(u=>({i:u.i,x:u.x,z:u.z,slot:u.slot,goal:u.goal?.id,routing:u.road.length>0}))
+  busy=true
+  worker.postMessage({
+    player,eye:cam.position.y,clock,moving,path,changed,units:machines,ride:s.ride,
+    w:cv.width,h:cv.height,aspect:cam.aspect,fov:cam.fov,levels:s.levels,active:s.active,
+    drag:drag?.tip?{id:drag.n.id,tip:drag.tip.toArray(),row:drag.row}:null
+  })
+}
+async function enableCPU(){
+  const res=await fetch('fiber-4.wasm')
+  if(!res.ok)return
+  const binary=await res.arrayBuffer()
+  async function local(){
+    worker?.terminate();worker=null
+    if(threaded){
+      engine.size(cv.width,cv.height)
+      draw=scenery(engine,s,net)
+    }
+    workerName='';threaded=busy=false;dirty=true
+    try{await engine.accelerate(binary);dirty=true}catch{}
+  }
+  if(typeof Worker==='undefined'||typeof OffscreenCanvas==='undefined')return local()
+  try{
+    worker=new Worker('draw-4.js')
+    const screen=cv.getContext('2d')
+    worker.onerror=()=>local()
+    worker.onmessage=({data})=>{
+      if(data.failure){console.warn(data.failure);local();return}
+      if(data.ready){
+        threaded=dirty=true;workerName='Wasm 3D'
+        engine.release();draw=null
+        return
+      }
+      const {image,mode}=data
+      workerName=mode+' · 独立渲染'
+      if(image.width===cv.width&&image.height===cv.height){
+        screen.drawImage(image,0,0);presented++
+      }else dirty=true
+      image.close();busy=false
+    }
+    worker.postMessage({binary})
+  }catch{await local()}
+}
+if(soft&&typeof WebAssembly!=='undefined')enableCPU().catch(()=>{})
+let last=performance.now(),fpsStart=last,frames=0
+function measure(now){
+  if(!s.metrics||modalName){frames=presented=0;fpsStart=now;return}
+  frames++
+  if(now-fpsStart<750)return
+  const samples=threaded&&moving?presented:frames
+  const fps=Math.round(samples*1000/(now-fpsStart))
+  label('metrics',(workerName||engine.name)+'  '+cv.width+'×'+cv.height+'  '+fps+' FPS')
+  frames=presented=0;fpsStart=now
+}
 function frame(now){
   if(!document.hidden){
     let elapsed=clamp((now-last)/1000,0,1)
@@ -456,14 +527,15 @@ function frame(now){
       if(m)still=clock+.14
       m=m||clock<still
       if(moving!==m){moving=m;dirty=true}
-      if(clock-lastDraw>1/(soft?18:40)&&units.some(u=>enabled(u.i)&&dist(u,player)<15))dirty=true
-      if(dirty&&clock-lastDraw>=1/(soft?30:80)){
-        draw(player,drag,clock,moving);lastDraw=clock;dirty=false
+      if(units.some(u=>enabled(u.i)&&dist(u,player)<15))dirty=true
+      if(dirty&&!busy){
+        paintFrame()
+        dirty=false
       }
-      if(clock-lastFx>=1/(soft?32:64)){effects();lastFx=clock}
+      effects()
     }
   }
-  last=now;requestAnimationFrame(frame)
+  measure(now);last=now;requestAnimationFrame(frame)
 }
 document.addEventListener('visibilitychange',()=>{last=performance.now();if(document.hidden){resetInput();save()}})
 addEventListener('pagehide',save)
@@ -541,8 +613,8 @@ function goalMenu(){
 function settings(){
   return '<p>从地上的线堆或黄色接头拖到右边，松手接一束。也可以轻点接口，或长按「拾取线束」加速。金币用于升级工具、移速和自动化。</p><p>左摇杆或 WASD 移动，划动空处转向。E 接线，R 连续接线或导航，M 地图，U 升级，Esc 关闭。</p><div class="row">'+
     [['assist','连续接线'],['travel','自动换柜'],['help','拉线引导'],['sound','音效']].map(([k,t])=>btn(k,0,t+' '+(s[k]?'开':'关'),s[k])).join('')+
-    btn('quality',0,s.quality?'高清画质':'流畅画质')+btn('sense',0,'转向 '+s.sense+'×')+btn('screen',0,'切换全屏')+(!soft?btn('cpu',0,'兼容模式'):'')+
-    '</div><footer>光纤之城 3.0 · '+engine.name+' · '+(saveFail?'本地存储不可用':'本机自动存档')+'<br>只在游戏可见时结算。用同一浏览器继续，清除网站数据会丢失进度。</footer>'
+    btn('metrics',0,'显示帧率 '+(s.metrics?'开':'关'),s.metrics)+btn('sense',0,'转向 '+s.sense+'×')+btn('screen',0,'切换全屏')+(!soft?btn('cpu',0,'兼容模式'):forceCPU?btn('gpu',0,'恢复硬件加速'):'')+
+    '</div><footer>光纤之城 4.0 · '+(workerName||engine.name)+' · '+cv.width+'×'+cv.height+' · '+(saveFail?'本地存储不可用':'本机自动存档')+'<br>只在游戏可见时结算。用同一浏览器继续，清除网站数据会丢失进度。</footer>'
 }
 function liveMenu(){
   label('bank','金币 '+money(s.credits)+'　·　当前 +'+speedNow()+' / 秒')
@@ -599,7 +671,8 @@ $('box').onclick=async e=>{
   if(k==='assist'){s.assist=!s.assist;working=!!(s.assist&&front(target)&&free(target)&&!path);blocked=false;transition=0}
   if(k==='travel'){s.travel=!s.travel;if(!s.travel)transition=0}
   if(k==='help')s.help=!s.help
-  if(k==='quality'){s.quality=1-s.quality;resize()}
+  if(k==='metrics')s.metrics=!s.metrics
+  if(k==='gpu'){save();try{sessionStorage.removeItem('fiber.cpu');location.reload()}catch{tell('请在新标签页中重试',yellow)}return}
   if(k==='sense')s.sense=s.sense===1?1.4:s.sense===1.4?.7:1
   if(k==='sound'){s.sound=!s.sound;warm();sound('tap')}
   if(k==='cpu'){softwareMode();return}

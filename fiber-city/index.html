@@ -45,7 +45,6 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 .grid{display:grid;grid-template-columns:repeat(6,1fr);gap:7px;margin:10px 0}
 .grid button{padding:10px 0;flex-direction:column;gap:3px;font-size:16px}.grid button.here{border-color:#ffd181;color:#ffd181}
 #box footer{margin-top:12px;border-top:1px solid #d3efff22;padding-top:12px;font-size:13px;color:var(--muted)}
-#carview{bottom:0;left:21%;width:58%;height:14%;background:linear-gradient(#ffbd58 2%,#cb671e 6%,#283949 7%,#0a131f 80%);clip-path:polygon(0% 100%,9% 26%,30% 26%,35% 0,65% 0,70% 26%,91% 26%,100% 100%);text-align:center;color:#9ff8ee;font:700 13px monospace;padding-top:1.8vh}
 [hidden]{display:none!important}
 :root{font-variant-numeric:tabular-nums;--glass:linear-gradient(145deg,#0f2133f5,#061622ec);--amber:#ffd573}
 #site{min-width:191px;gap:11px;padding:10px 16px 10px 12px}
@@ -72,7 +71,6 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 #bottom #grab{border:1px solid #fff0ac;background:linear-gradient(#ffe69a,#ffbe37);color:#402207;box-shadow:0 3px 0 #ac5718,0 5px 12px #101b293d;font-weight:800;min-width:116px;font-size:16px}
 #bottom #grab.active{background:linear-gradient(#9fffec,#4cd7b1);border-color:#acffdf;box-shadow:0 3px 0 #1b8771;color:#062a27}
 #bottom #grab svg{width:23px;height:23px}#bottom #grab:active{transform:translateY(2px)}
-#carview{height:12%;padding-top:1.1vh}
 #notice{max-width:95vw;white-space:normal;pointer-events:none;text-align:center;min-height:40px;line-height:1.3}
 #box{scrollbar-width:thin;scrollbar-color:#42607a transparent}
 #box button:not(#close){min-width:74px}#box #close{position:sticky;top:0;z-index:2;background:#203849}
@@ -109,7 +107,7 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 #guide{padding:8px 11px;font-size:13px;gap:5px;min-height:41px}#guide svg{height:17px;width:17px}
 #assist{top:calc(var(--T) + 57px);gap:3px}#assist button{font-size:12px;padding:6px 8px;min-height:32px}#assist svg{display:none}
 #notice{top:calc(var(--T) + 54px);font-size:13px}
-#box{padding:14px 16px}#pc{display:none}#carview{display:none}
+#box{padding:14px 16px}#pc{display:none}
 }
 @media(max-width:680px){
 #tools button{width:38px}#site{gap:6px;padding:7px 9px;min-width:0}#rack{top:calc(var(--T) + 59px)}#assist{top:calc(var(--T) + 116px);flex-direction:row}
@@ -129,6 +127,12 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 #site{min-width:0;gap:4px;padding:7px 8px}#points{font-size:17px}#rate{margin-left:4px;font-size:10px}#site .coin{display:none}#global{font-size:10px}#tools button{width:36px}
 }
 @media(max-width:359px){#tools button{width:32px}#points{font-size:16px}#site{padding:7px 5px}#global{font-size:9px}#assist button{font-size:10px}}
+#metrics{position:absolute;right:var(--R);top:calc(var(--T) + 78px);background:#071725ed;padding:7px 10px;color:#a2faea;border:1px solid #73f5d449;border-radius:8px;font:600 13px monospace;white-space:pre}
+@media(max-height:550px),(max-width:970px){#metrics{top:calc(var(--T) + 55px);font-size:11px;padding:5px 7px}}
+@media(max-width:680px) and (min-height:481px){#metrics{top:calc(var(--T) + 152px)}}
+#carview{display:flex;align-items:center;justify-content:center;left:50%;width:auto;transform:translateX(-50%);bottom:0;height:8.4%;font:700 clamp(10px,1.85vh,16px) monospace;padding:0;color:var(--mint);white-space:nowrap;background:none;clip-path:none}
+.riding #guide{bottom:calc(var(--B) + 13vh)}
+@media(max-width:680px) and (min-height:481px){.riding #guide{bottom:calc(var(--B) + 132px)}#carview{height:4.3%;font-size:10px}}
 </style></head>
 <body>
 <canvas id="world" aria-label="机房第一人称布线区"></canvas><canvas id="fx"></canvas>
@@ -137,7 +141,7 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 <div id="site"><div class="coin" id="coin"></div><div><div class="value"><span id="points">0</span><span id="rate"></span></div><div id="global"></div></div></div>
 <div id="rack"><div class="spread"><div id="tag">A01</div><div id="place"></div></div><div id="meter"></div></div>
 <nav id="tools"><button id="map">地图</button><button id="lab">升级</button><button id="fleet">自动化</button><button id="goals">进度</button><button id="gear">设置</button></nav>
-<div id="assist" hidden></div><div id="ret" hidden></div>
+<output id="metrics" hidden>测量中…</output><div id="assist" hidden></div><div id="ret" hidden></div>
 <div id="stick"><div id="knob"></div></div><div id="pc"><kbd>WASD</kbd>移动<span>拖动空处转向</span><kbd>E</kbd>接线</div>
 <div id="bottom"><button id="car"></button><button id="auto"></button><button id="grab"></button></div>
 <div id="guide"></div>
@@ -145,5 +149,5 @@ button.go{background:var(--mint);color:#0a2930;border:0}
 <div id="veil" hidden><section id="box" class="glass" role="dialog" aria-modal="true"></section></div>
 <div id="notice" hidden role="status"></div>
 <div id="load"><div><b>光纤之城</b><p>正在连接机房…</p></div></div>
-<script src="game.js?v=3.0.0"></script>
+<script src="game.js?v=4.0.0"></script>
 </body></html>

@@ -13,10 +13,9 @@ const all=(1<<20)-1
 export function restore(raw={}){
   raw=raw||{}
   const state={version:3,credits:0,levels:[0,0,0,0],sockets:{},active:[true,true],zones:[-1,-1],units:[],made:[0,0],manual:0,pulls:0,target:0,started:false,resume:false,
-    ride:0,sound:true,quality:1,sense:1,travel:true,help:true,assist:true}
-  for(const k of ['sound','travel','help','ride'])if(k in raw)state[k]=!!raw[k]
+    ride:0,sound:true,metrics:false,sense:1,travel:true,help:true,assist:true}
+  for(const k of ['sound','travel','help','ride','metrics'])if(k in raw)state[k]=!!raw[k]
   if([.7,1,1.4].includes(raw.sense))state.sense=raw.sense
-  if(raw.quality===0)state.quality=0
   if(raw.version===3){
     state.credits=int(raw.credits,1e6)
     state.target=int(raw.target,nodes.length-1)

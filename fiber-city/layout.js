@@ -11,5 +11,5 @@ export const totalPorts=nodes.length*ports
 export const crossways=Array.from({length:bays+1},(_,i)=>i===bays?-158.6:5-42*i)
 export function dock(n,aspect=1.78){
   const wide=aspect>1.36
-  return {x:n.origin.x+.7,z:n.z+3.81,yaw:wide?.046:.012,pitch:wide?.01:-.017}
+  return {x:n.origin.x+.25+.87*Math.max(0,Math.min(1,(aspect-1.27)/.49)),z:n.z+3.97,yaw:wide?.035:.024,pitch:wide?.025:-.01}
 }

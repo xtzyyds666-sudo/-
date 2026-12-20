@@ -1,27 +1,34 @@
 import {v,cam,Batch,clamp} from './render.js'
-import {station,segment,wired,plug,machine,colors,grabPos,portPos,mint,yellow} from './art.js'
+import {station,segment,sign,header,connector,rowLead,completed,slotX,plug,cockpit,rotors,machine,colors,grabPos,portPos,metal,mint,yellow} from './art.js'
 import {dist,lane} from './route.js'
 import {lanes,nodes,rows} from './layout.js'
 
-export function scenery(engine,soft,s,net){
-  let serial=0,tick=0
-  const chunks=new Map()
-  function get(l,q,detail){
-    const key=l*28+q
-    let o=chunks.get(key)
-    if(!o||detail&&!o.high){
-      if(o)drop(o)
-      const bay=Math.floor(q/7),j=q%7-1
-      let n=detail&&j>=0?nodes[l*rows+bay*6+j]:null
-      o={key,high:detail,n,env:segment(l,bay,j,detail),rack:n&&station(n,!net.free(n)),done:n&&!net.free(n),fill:-1,serial:++serial}
-      chunks.set(key,o)
-    }
-    o.used=tick
-    return o
+export function scenery(engine,s,net){
+  // Repeated fixtures are immutable. A placement only stores a reference and a translation.
+  const racks=new Map(),segments=new Map(),machines=new Map(),signs=new Map(),headers=new Map()
+  const plugs=new Map(),leads=new Map(),fittings=new Map(),completion=completed()
+  const chunkPositions=Array.from({length:lanes*28},(_,id)=>v(10*Math.floor(id/28),0,6-6*(id%28)))
+  function model(cache,key,build){
+    if(!cache.has(key))cache.set(key,build())
+    return cache.get(key)
   }
-  function drop(o){
-    o.env.dispose();o.rack?.dispose();o.leads?.dispose()
-    chunks.delete(o.key)
+  function wiring(n){
+    let out=fittings.get(n.id)
+    const count=net.count[n.id]
+    if(out?.count===count)return out.parts
+    const parts=[],state=s.sockets[n.id]
+    for(let i=0;i<10;i++){
+      const bits=state?.[i]
+      if(!bits)continue
+      const full=bits===1048575
+      parts.push(model(leads,i,()=>rowLead(i)).place(n.origin))
+      const part=model(plugs,i*2+Number(full),()=>connector(i,full))
+      if(full)parts.push(part.place(n.origin))
+      else for(let j=0;j<20;j++)if(bits&(1<<j))parts.push(part.place(n.origin.clone().add(v(slotX(j),0,0))))
+    }
+    if(count===200)parts.push(completion.place(n.origin))
+    fittings.set(n.id,{count,parts})
+    return parts
   }
   function movingLine(n,tip,idx){
     const b=new Batch(),p=grabPos(n),q=tip.clone().add(v(-.11,0,0))
@@ -34,7 +41,50 @@ export function scenery(engine,soft,s,net){
     plug(b,tip,idx)
     return b.seal()
   }
-  function draw(player,drag,clock,moving){
+  const markers=new Map(),blades=new Map(),arms=[],light=new Batch()
+  const bars=cockpit()
+  bars.rider=true
+  light.box(0,0,0,.069,.063,.066,'#ffffff');light.seal()
+  function workLead(u,extra,clock){
+    const slot=Math.max(0,u.slot??0)
+    let line=arms[u.i]
+    if(!line||line.goal!==u.goal||line.slot!==slot){
+      line?.mesh.dispose()
+      const spot=portPos(u.goal,slot)
+      const start=v(u.x,u.i?1.048:1.896,u.z+(u.i?0:.064))
+      const elbow=start.clone().lerp(spot,.35)
+      elbow.z+=.24;elbow.y+=u.i?.29:-.29
+      const b=new Batch()
+      b.tube([start,elbow,spot],u.i?.018:.013,u.i?yellow:mint,12,6)
+      b.box(spot.x,spot.y,spot.z,.097,.094,.124,metal)
+      b.box(spot.x,spot.y,spot.z+.073,.071,.054,.035,u.i?yellow:mint)
+      arms[u.i]=line={goal:u.goal,slot,mesh:b.seal(),elbow,spot}
+    }
+    extra.push(line.mesh,light.place(line.elbow.clone().lerp(line.spot,clock*3%1)))
+  }
+  function trail(player,path,clock,extra){
+    // Depth-tested chevrons sit on the floor. Calculate the offset across corners only once.
+    let point=player,budget=16,offset=(clock*1.82)%.78
+    for(const end of path){
+      const length=dist(point,end)
+      if(!length)continue
+      const dx=(end.x-point.x)/length,dz=(end.z-point.z)/length
+      const dir=dx>.99?0:dx<-.99?1:dz>.99?2:3
+      const arrow=model(markers,dir,()=>{
+        const b=new Batch()
+        for(const sign of [-1,1]){
+          const a=v(.142*dx,0,.142*dz),c=v(-.094*dx+sign*.181*dz,0,-.094*dz-sign*.181*dx)
+          b.tube([a,c],.045,'#60ffff',1,5)
+        }
+        return b.seal()
+      })
+      for(;offset<Math.min(length,budget);offset+=.78)
+        extra.push(arrow.place(v(point.x+dx*offset,.068,point.z+dz*offset)))
+      if((budget-=length)<=0)break
+      offset-=length;point=end
+    }
+  }
+  function draw(player,drag,clock,moving,path){
     const base=[],extra=[],temporary=[]
     const center=Math.round((4-player.z)/6),l0=lane(player.x)/10
     const f=cam.getWorldDirection(v())
@@ -42,7 +92,7 @@ export function scenery(engine,soft,s,net){
     const dotLimit=Math.cos(Math.min(1.57,horiz+.3+Math.abs(player.pitch)*.67))
     const test=(x,z,r)=>{let dx=x-player.x,dz=z-player.z;return dx*f.x+dz*f.z+r>=dotLimit*Math.hypot(dx,dz)}
     let key=[player.x,player.z,player.yaw,player.pitch,s.ride]
-    tick++
+    const visible=[]
     for(let q=Math.max(0,center-6);q<=Math.min(27,center+6);q++){
       const z=4-6*q
       const cross=q%7===0||q%7===6||Math.abs(player.z-(5-42*Math.round((5-player.z)/42)))<7
@@ -50,40 +100,43 @@ export function scenery(engine,soft,s,net){
       for(let l=Math.max(0,l0-side);l<=Math.min(lanes-1,l0+side);l++){
         let d=Math.hypot(l*10-player.x,z-player.z)
         if(d>34||!test(l*10,z,7.4))continue
-        const detail=l===l0&&d<(soft&&moving?10:14)||d<8.7
-        const c=get(l,q,detail)
-        base.push(c.env);key.push(c.serial)
-        if(c.n){
-          const id=c.n.id
-          if(!c.done&&!net.free(c.n)){
-            c.rack.dispose();c.rack=station(c.n,true);c.done=true
-            key.push(c.serial=++serial)
-          }
-          base.push(c.rack)
-          if(c.fill!==net.count[id]){
-            c.leads?.dispose();c.fill=net.count[id]
-            c.leads=c.fill?wired(c.n,s.sockets[id]):null
-          }
-          if(c.leads)extra.push(c.leads)
-        }
+        visible.push({l,q,d})
       }
     }
-    if(chunks.size>50)for(const c of chunks.values())if(c.used<tick-1)drop(c)
+    // Front to back traversal makes depth rejection effective even in long corridors.
+    visible.sort((a,b)=>a.d-b.d)
+    for(const {l,q,d} of visible){
+      const bay=Math.floor(q/7),j=q%7-1,loc=chunkPositions[l*28+q]
+      const detail=(l===l0&&d<15.5)||d<9
+      const section=j===-1?0:j===5?2:1
+      const edge=l===0?1:l===lanes-1?2:0
+      const id=((bay*3+section)*3+edge)*2+Number(detail)
+      key.push(l*28+q,Number(detail))
+      if(j>=0){
+        const n=nodes[l*rows+bay*6+j]
+        if(detail){
+          const done=!net.free(n)
+          key.push(Number(done))
+          base.push(model(headers,n.id,()=>header(n)))
+          base.push(model(racks,2*bay+Number(done),()=>station(bay,done)).place(n.origin))
+          if(net.count[n.id])extra.push(...wiring(n))
+        }
+        if(j%2===0)base.push(model(signs,l*4+bay,()=>sign(l,bay)).place(loc))
+      }
+      base.push(model(segments,id,()=>segment(l,bay,j,detail)).place(loc))
+    }
+    if(s.ride)base.unshift(bars)
+    if(path)trail(player,path,clock,extra)
     if(drag?.tip)temporary.push(movingLine(drag.n,drag.tip,drag.row))
     for(const u of net.units){
       if(!s.levels[u.i+2]||dist(u,player)>15||!test(u.x,u.z,1.1))continue
-      const a=net.enabled(u.i),p=v(u.x,u.i?.335:2.075+.065*Math.sin(4*clock),u.z)
-      temporary.push(machine(u.i,p,a))
-      if(a&&u.goal&&!u.road.length&&net.free(u.goal)){
-        const spot=portPos(u.goal,Math.max(0,u.slot??0))
-        const b=new Batch(),elbow=p.clone().lerp(spot,.35)
-        elbow.z+=.19;elbow.y+=u.i?.52:-.29
-        const col=u.i?yellow:mint
-        b.tube([p,elbow,spot],u.i?.018:.011,col,9,5)
-        const pulse=elbow.clone().lerp(spot,clock*3%1)
-        b.box(pulse.x,pulse.y,pulse.z,.076,.076,.076,'#ffffff')
-        temporary.push(b.seal())
+      const a=net.enabled(u.i),p=v(u.x,u.i?.335:2.075+(u.goal&&!u.road.length?.026:.065)*Math.sin(4*clock),u.z)
+      extra.push(model(machines,2*u.i+Number(a),()=>machine(u.i,a)).place(p))
+      if(!u.i){
+        const angle=a?Math.floor(clock*47)%16:0
+        extra.push(model(blades,angle,()=>rotors(angle*Math.PI/32)).place(p))
       }
+      if(a&&u.goal&&!u.road.length&&net.free(u.goal))workLead(u,extra,clock)
     }
     engine.draw(base,extra.concat(temporary),key.join('|'),moving)
     for(let b of temporary)b.dispose()
@@ -98,7 +151,7 @@ export function ray(x,y,width,height,n,z=.14){
   const t=(.135-cam.position.y)/direction.y
   if(t>0&&t<5.5){
     const ground=direction.clone().multiplyScalar(t).add(cam.position)
-    if(Math.hypot((ground.x-n.origin.x+1.23)/1.055,(ground.z-n.z-.933)/.58)<1)
+    if(Math.hypot((ground.x-n.origin.x+1.22)/1.08,(ground.z-n.z-.955)/.69)<1)
       return {p:ground,spool:true,row:0,panel:false}
   }
   const distance=(n.z+z-cam.position.z)/direction.z
